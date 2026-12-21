@@ -1,0 +1,435 @@
+# TokenBench 升级日志
+
+本文件记录升级过程中已经实际发生的设计、原型和代码变化。正式业务开发开始前，任何视觉、数据结构、接口或实验参数的变化都必须先在设计讨论中确认，再在这里追加记录。
+
+## 当前状态
+
+- 项目阶段：v2.1 真实业务接口 + 本机实验执行器 + 前端联调完成阶段
+- 生产业务代码：前端工作台、MySQL schema、Java 双后端业务链路、健康诊断、实验生命周期 API 和 Python 双层结果执行器已落地；尚未运行默认规模的正式大实验
+- 当前原型：`frontend/design-preview.html`
+- 当前正式页面：`frontend/src/App.vue`、实验控制台、数据库 Explorer、API Console、健康诊断和样式系统
+- 原型数据：`frontend/src/data/previewData.js` 仍作为 Java 未启动时的降级展示；Java 可用且存在结果文件时，Overview 自动读取真实结果并标注 `LIVE DATA`
+- 真实数据库：`nosql_token_bench` 已在本机初始化，20 条演示用户种子已写入
+- Redis：已使用 `D:\Redis\redis.conf` 启动并监听 6379
+- Java：已启动本项目 jar，当前因 8080 被其他项目占用而运行在 8081
+- 真实压测：未启动默认大规模实验；已完成双后端业务 smoke test 和一批可控的小规模 runner smoke test
+
+## 设计决策记录
+
+### DEC-UI-001：前端视觉方向
+
+- 日期：2026-12-20
+- 来源：用户要求前端风格参考 Harness / Claude，并要求页面大气、留白充分、支持分模块导航。
+- 选择：采用“Claude 式清爽内容区 + Harness 式工程控制台结构”。
+- 具体设计：
+  - 温和的米灰画布，白色内容面板；
+  - 左侧固定导航栏；
+  - 内容区使用较宽留白，不堆叠密集 KPI；
+  - Redis 使用珊瑚红，MySQL 使用蓝色，紫色用于主操作和实验状态；
+  - 使用无衬线正文和等宽数据字体；
+  - 卡片圆角克制，边框轻量，不使用传统大屏的高饱和渐变。
+- 目的：让页面更像可操作的工程实验台，而不是一次性展示模板。
+
+### DEC-UI-002：原型页面范围
+
+- 日期：2026-12-20
+- 选择的页面：
+  1. `Overview`：实验总览、核心指标、趋势和最近批次；
+  2. `Experiment Lab`：配置后端、操作、并发、重复次数和数据准备；
+  3. `Database Explorer`：Redis Key、TTL、数据类型和 MySQL 表；
+  4. `API Console`：现场调用业务 API 并查看响应；
+  5. `Health`：Java、Redis、MySQL 和实验执行器状态。
+- 目的：覆盖课程要求中的 UI、数据库结构、API 调用、后端环境和现场演示闭环。
+
+## 实际变更
+
+### CHG-UI-001：创建前端视觉原型
+
+- 日期：2026-12-20
+- 类型：设计原型，不是生产功能升级
+- 新增文件：`frontend/design-preview.html`
+- 具体变化：
+  - 创建 TokenBench v2.1 的单页视觉原型；
+  - 实现左侧导航和五个页面之间的切换；
+  - 加入 Overview 的读取吞吐趋势图、指标卡和实验批次列表；
+  - 加入 Experiment Lab 的实验参数配置界面和运行计划摘要；
+  - 加入 Database Explorer 的 Redis Key/TTL/类型展示和 MySQL 表列表；
+  - 加入 API Console 的请求参数和响应预览；
+  - 加入 Health 的 Java、Redis、MySQL 状态卡和诊断详情；
+  - 所有按钮目前只展示原型提示，不调用真实 API，不写数据库，不启动压测。
+- 预览地址：`http://127.0.0.1:5173/design-preview.html`
+- 验证：已在浏览器中打开并检查 Overview、Experiment Lab、Database Explorer、Health 页面导航和内容可见性。
+- 结论：等待用户确认视觉方向后，才进入 Vue 正式页面实现。
+- 回滚方式：删除 `frontend/design-preview.html`，不会影响当前 `frontend/src` 业务页面。
+
+### DEC-UI-003：参考 Hermes 的视觉语言，而非复制页面布局
+
+- 日期：2026-12-20
+- 来源：用户补充了 Hermes Agent 工作台截图，并明确说明只参考 UI 设计风格，页面布局由 TokenBench 自己安排。
+- 选择：保留 TokenBench 的业务导航和页面分工，只吸收 Hermes 的视觉语言。
+- 具体视觉语言：
+  - 白色主画布和细网格背景；
+  - 黑色主文字和方形主操作按钮；
+  - 细边框、极少圆角、无装饰性渐变；
+  - 等宽小字号用于状态、批次、Key、实验参数；
+  - 大标题和明确的工程区块标记；
+  - 颜色只用于状态和 Redis/MySQL 对比，不作为大面积装饰。
+- 明确不复制：Hermes 的具体菜单、文案、工作区业务和页面结构。
+
+### CHG-UI-002：将视觉原型调整为 Hermes-inspired 方向
+
+- 日期：2026-12-20
+- 类型：视觉原型迭代，不是生产功能升级
+- 修改文件：`frontend/design-preview.html`
+- 具体变化：
+  - 将画布改为白底细网格，取消原先偏 SaaS 的暖灰卡片视觉；
+  - 侧栏、顶部栏和内容面板改为细线框和近乎方形的工程工作台风格；
+  - 主按钮改为黑色方形按钮，状态色和对比色保持克制；
+  - 标题、批次、Key、实验参数和状态文本增加等宽字体层级；
+  - 去除 Hero 区域的装饰性圆环，保留 TokenBench 自己的实验指标和业务内容；
+  - 保留原型的五个业务页面和导航，不复制参考图的具体布局。
+- 验证：重新打开 `http://127.0.0.1:5173/design-preview.html`，页面可正常加载，五个页面导航仍然可用。
+- 结论：等待用户确认 Hermes-inspired 视觉方向后，才进入 Vue 正式页面实现。
+
+### DEC-UI-004：加强层次感和动态反馈，但不制造“真实压测”错觉
+
+- 日期：2026-12-20
+- 来源：用户反馈上一版与原版差异不明显、页面层次感不足，希望页面更大气、更有活力，并增加动态效果。
+- 问题定位：上一版 Hermes 样式写在基础样式之前，部分关键样式被后续基础 CSS 覆盖，最终只表现为轻微的颜色和边框变化。
+- 选择：把新的视觉方向放在最终 CSS 层；采用“浅色工程工作区 + 深色实验舞台 + 高亮状态线”的结构，让 Overview 的主次层级在第一屏内清晰可见。
+- 动效原则：
+  - 动效服务于状态感知，不使用无意义的连续炫技动画；
+  - 图表绘制、运行信号、状态灯和页面入场用于表达“实验台正在工作”；
+  - QPS、P99 和倍率的轻微变化只属于预览演示，并保留 `PREVIEW DATA` 说明；
+  - 支持 `prefers-reduced-motion`，用户关闭系统动效时会降级为静态展示。
+
+### CHG-UI-003：完成第二轮视觉层次与动态效果升级
+
+- 日期：2026-12-20
+- 类型：视觉原型迭代，不是生产功能升级
+- 修改文件：`frontend/design-preview.html`
+- 视觉层次变化：
+  - 将最终视觉样式移动到基础样式之后，避免 Hermes 方向被覆盖；
+  - 增加全屏细网格和留白，扩大页面标题，形成“页面标题 → 核心舞台 → 信号条 → 指标带 → 详情面板”的阅读顺序；
+  - Overview 的核心 Hero 改为深色实验舞台，加入网格纹理、扫描线、轨道圆环和 Redis 红色信号点；
+  - 统计卡改为四列分隔带，并分别使用 Redis、MySQL、成功率和环境四种顶部识别线；
+  - Experiment Lab 使用白色配置区配黑色 Run Plan 结果区，增强控制区和结果区的对照；
+  - 导航激活态加入黑色块、红色侧边识别线和轻微位移动效；
+  - 面板、列表和表格增加悬停反馈，避免页面看起来是静态 PPT。
+- 动态效果：
+  - 顶部显示 `LOCAL / SIMULATION`、`FEED ACTIVE` 和实时本机时钟；
+  - Hero 下增加 `RUNNER READY · PREVIEW STREAM` 信号条和流动扫描线；
+  - Hero 的倍率、Redis QPS、P99 延迟每 4.2 秒做小幅预览波动；
+  - 吞吐曲线进入页面时执行绘制动画，数据点做轻微脉冲；
+  - 页面切换、面板入场、状态灯、按钮悬停和卡片悬浮均增加动效；
+  - 增加系统减少动效设置的兼容规则。
+- 明确边界：本次动态效果没有调用后端、Redis、MySQL 或压测执行器；所有变化仅用于展示最终产品应有的动态反馈形态。
+- 验证：已刷新 `http://127.0.0.1:5173/design-preview.html`，检查 Overview 和 Experiment Lab，确认深色 Hero、信号条、动态时钟、指标变化、导航切换和 Run Plan 区域可见。
+- 结论：等待用户确认“大气 + Hermes-inspired + 动态工程台”的整体方向后，再进入 Vue 正式页面实现。
+
+### DEC-UI-005：降低 Hero 黑色面积，保留小范围视觉锚点
+
+- 日期：2026-12-20
+- 来源：用户反馈大面积黑色 Hero 与白色工作区冲击过强，虽然有感觉，但视觉突兀；同时认可其余层次和动态效果。
+- 选择：不推翻本轮层次结构，只把黑色从整块 Hero 背景收缩为右侧的核心倍率卡。
+- 设计理由：
+  - Hermes 风格的重点是白色工作区中的少量强识别元素，而不是整页大面积深色；
+  - 保留小黑卡可以继续承担“核心实验结果”的视觉锚点；
+  - 白色 Hero 能与细网格背景自然融合，减少页面的色彩断层；
+  - 红色偏移阴影继续保留 TokenBench 的实验信号感，但不再让黑色成为第一视觉重量。
+
+### CHG-UI-004：将 Hero 从深色整块改为白底 + 小黑卡
+
+- 日期：2026-12-20
+- 类型：视觉原型迭代，不是生产功能升级
+- 修改文件：`frontend/design-preview.html`
+- 具体变化：
+  - Hero 主容器改为白底、细边框和浅网格纹理；
+  - Hero 标题、说明和实验批次信息恢复黑色/灰色文字层级；
+  - 右侧倍率区域保留为独立的深色小卡，限制在约 300px 宽度；
+  - 小卡保留轨道圆环、红色状态点、倍率动态和红色偏移阴影；
+  - Hero 高度和内部间距同步收紧，避免黑色小卡再次形成大面积压迫感；
+  - 没有删除扫描线、信号条、时钟、曲线绘制、数字波动和悬停反馈。
+- 验证：刷新 `http://127.0.0.1:5173/design-preview.html`，确认 Overview 显示为白色 Hero + 右侧黑色倍率卡，页面动态效果和指标带仍可见。
+- 结论：当前视觉方向为“白色工程工作区 + 黑色局部结果卡 + Redis 红色信号”，等待用户确认后再进入正式页面实现。
+
+### DEC-UI-006：将剩余大面积深色区域改为浅色数据表面
+
+- 日期：2026-12-20
+- 来源：用户继续指出 Overview 的吞吐图表和 Experiment Lab 的 Run Plan 仍然是大面积黑色，与白色工作区不协调。
+- 选择：继续保留“白色工作区 + 局部重点色”的方向，不再使用大面积黑色作为容器背景。
+- 具体安排：
+  - 吞吐图表使用浅灰数据画布，保留 Redis 红线、MySQL 蓝色虚线和动态绘制效果；
+  - Run Plan 使用浅灰绿色工程卡，使用红色左边线作为状态识别；
+  - 黑色仅保留给运行按钮、主导航激活态和少量文字，不再作为整块内容背景。
+
+### CHG-UI-005：柔化吞吐图表和 Run Plan
+
+- 日期：2026-12-20
+- 类型：视觉原型迭代，不是生产功能升级
+- 修改文件：`frontend/design-preview.html`
+- 具体变化：
+  - 将 Overview 的吞吐图表背景从深黑改为浅灰绿色，并将网格线改为低对比度灰线；
+  - 保留图表曲线的红/蓝对比、入场绘制动画和端点脉冲；
+  - 将 Experiment Lab 的 Run Plan 从黑色卡片改为浅灰绿色工程卡；
+  - Run Plan 增加细边框、红色左边线、浅色网格纹理和柔和偏移阴影；
+  - Run Plan 内部文字恢复黑灰层次，运行按钮保留黑色以表达主操作；
+  - 未修改实验配置字段、页面导航、动态信号条和预览数据边界。
+- 验证：刷新页面并分别检查 Overview 图表区域和 Experiment Lab，确认两处不再出现大面积黑色容器，布局和交互入口仍可见。
+- 结论：当前页面的深色元素已经收缩为导航激活态、Hero 右侧倍率卡和少量主操作按钮。
+
+### DEC-UI-007：从静态视觉原型进入 Vue 正式页面骨架
+
+- 日期：2026-12-20
+- 来源：用户确认当前设计方案可以开始正式实现。
+- 选择：先完成前端工作台壳层和 Overview 页面，不在本阶段接入 Java、Redis、MySQL 或真实压测。
+- 实施顺序：
+  1. 全局工作台壳层：左侧导航、顶部状态栏、页面容器；
+  2. Overview：Hero、预览信号条、指标带、吞吐图表、最近实验；
+  3. 其他四个页面保留正式导航和结构占位；
+  4. 后续再按页面逐个接入真实配置、查询和诊断接口。
+- 目的：先验证正式 Vue 页面与已确认视觉方案的一致性，避免视觉、接口和数据库改动混在同一个阶段中。
+
+### CHG-UI-006：创建 Vue 工作台壳层与 Overview 正式页面
+
+- 日期：2026-12-20
+- 类型：正式前端骨架实现，尚未接入生产业务数据
+- 新增文件：
+  - `frontend/src/data/previewData.js`：集中存放导航、Overview 预览数据和其他页面占位配置；
+  - `frontend/src/components/AppShell.vue`：统一侧栏、顶部栏、环境状态和页面插槽；
+  - `frontend/src/components/OverviewPage.vue`：正式 Overview 页面组件；
+  - `frontend/src/components/ThroughputChart.vue`：Redis/MySQL 吞吐趋势 SVG 图表组件；
+  - `frontend/src/components/PlaceholderPage.vue`：实验控制台、Explorer、API Console、健康诊断的结构占位组件。
+- 修改文件：
+  - `frontend/src/App.vue`：从旧的 API 拉取单页改为 Vue 工作台入口、页面切换和预览动态状态；
+  - `frontend/src/style.css`：替换旧蓝色 Dashboard 样式，建立 TokenBench v2.1 视觉变量、网格背景、线框组件、局部黑色重点卡、Redis/MySQL 颜色和动效；
+  - `frontend/index.html`：页面标题改为 `TokenBench · Auth Performance Lab`。
+- 功能变化：
+  - 默认进入总览页；
+  - 左侧五项导航可以切换 Overview 和四个正式结构占位页；
+  - 顶部显示 `LOCAL / SIMULATION`、`FEED ACTIVE`、实时本机时钟和 `UI PREVIEW`；
+  - Overview 的 Redis QPS、P99 和倍率每 4.2 秒做预览级轻微波动；
+  - “查看变更日志”按钮显示日志提示，不访问外部接口；
+  - 其他页面明确显示 `NEXT IMPLEMENTATION`，避免把占位页面误解为已完成业务功能。
+- 明确未做：未调用 `/api/bench/results`，未修改 Java 后端、Redis、MySQL、压测脚本和数据库结构。
+- 验证：
+  - `npm run build` 通过，Vite 产物生成成功；
+  - 在 `http://127.0.0.1:5173/` 检查 Overview 页面可见；
+  - 检查“总览 → 实验控制台 → 总览”导航切换；
+  - 检查窄视口下侧栏收缩、Hero 改为可用的两列/单列布局，未发现明显横向溢出；
+  - 浏览器控制台错误数为 0。
+- 回滚方式：恢复 `frontend/src/App.vue`、`frontend/src/style.css`、`frontend/index.html`，并删除新增的 `src/components` 和 `src/data/previewData.js` 文件；`design-preview.html` 仍保留作视觉参考，不参与正式入口。
+
+### PLAN-UI-008：准备 v2.1 全量后续实施计划
+
+- 日期：2026-12-21
+- 来源：用户要求把后面的工作整体准备清楚，但暂时不按步骤继续开展。
+- 新增文件：`docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md`
+- 计划覆盖范围：
+  - `nosql_token_bench` 数据库和 `tb_` 前缀表结构；
+  - Redis `ntb:v2:` Key 设计和 TTL；
+  - Java 双后端路由、会话/验证码/限流/审计业务模块；
+  - Java 健康诊断和本机实验执行器；
+  - Python `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json` 三层结果产物；
+  - 预热 Token 保留但排除正式统计；
+  - Vue Experiment Lab、Database Explorer、API Console、Health 页面；
+  - 结果查询、历史批次、报告图表、测试和现场演示手册。
+- 重要设计冻结：
+  - MySQL 正式数据库为 `nosql_token_bench`；
+  - 正式表名统一使用 `tb_` 前缀；
+  - benchmark 使用同一安全校验链路，显式传 `backend=mysql|redis`，不通过重启服务切换；
+  - 并发档位为 `[1,10,50,100,200,500]`，每档 10,000 请求、3 次重复、5,000 Token 预热；
+  - 同一时间只允许一个实验执行器运行；
+  - 旧 `token_bench`、`login_token`、`bench_result.csv` 只作为 legacy，不直接删除。
+- 明确边界：本次只创建计划，没有执行计划中尚未完成的 Java、数据库、Redis、Python 或前端业务任务。
+
+### CHG-BE-009：落地 v2.1 MySQL schema、双后端路由和安全会话基础
+
+- 日期：2026-12-21
+- 来源：用户确认设计方案并要求开始本轮优化；本轮范围限定为后端基础，不提前执行完整压测。
+- 目标：把已冻结的数据库名称、表前缀、Redis Key 前缀、请求级后端选择和统一安全校验链路落成可继续开发的代码基础。
+- 新增文件：
+  - `database/mysql/001_schema.sql`：创建 `nosql_token_bench` 和 7 张 `tb_` 表，包括用户、会话、验证码、限流、审计、实验批次和实验结果；脚本使用 `IF NOT EXISTS`，不主动删除已有对象；
+  - `database/mysql/002_seed.sql`：注入 20 个可重复使用的演示用户，用户 ID 为 `10001` 至 `10020`；
+  - `tools/seed_data.py`：通过 `/token/create` HTTP 接口为 MySQL/Redis 生成会话样本，默认 5,000 条/后端，复用 20 个演示用户并生成 `tools/seed_manifest.json`；脚本不直连数据库；
+  - `java-server/src/main/java/com/example/tokenbench/store/BackendType.java`：统一解析 `mysql|redis` 后端标识；
+  - `java-server/src/main/java/com/example/tokenbench/store/SessionRecord.java`：统一会话记录模型；
+  - `java-server/src/main/java/com/example/tokenbench/store/TokenStoreRouter.java`：请求级路由到 MySQL 或 Redis 实现；
+  - `java-server/src/test/.../BackendTypeTest.java`、`TokenServiceTest.java`：覆盖后端解析、正常创建/验证和无效签名短路。
+- 修改文件：
+  - `TokenStore.java`：从旧的字符串读写改为 `SessionRecord`、按 token hash 查询和撤销操作；
+  - `MysqlTokenStore.java`：使用 `tb_login_session`，以唯一 `token_hash` 等值查询，撤销写入 `revoked_at`；
+  - `RedisTokenStore.java`：使用 `ntb:v2:session:{tokenHash}` 存 JSON 会话，设置会话 TTL，并维护带 TTL 的用户会话 Sorted Set；
+  - `TokenService.java`：创建、验证、撤销统一经过选定后端；验证先 HMAC 验签，再 hash 查询，最后判断撤销和过期；返回后端、会话和验证耗时；
+  - `TokenController.java`：`/token/create`、`/token/verify`、`/token/revoke` 支持可选 `backend` 参数；默认演示用户改为已注入的 `10001`；
+  - `application.yml`：默认 Redis、7200 秒会话 TTL、`ntb:v2:` 前缀、`nosql_token_bench` 数据源、双结果文件路径和适配 500 并发的 Tomcat/连接池配置；密码只从环境变量读取，缺省为空；
+  - `BenchResultController.java`：结果接口优先读取 `bench_summary.csv`，没有汇总时回退 `bench_raw.csv`；重置只删除 v2.1 三个产物，不删除 legacy `bench_result.csv`；
+  - `java-server/src/main/resources/schema.sql`：改为项目根目录可执行的兼容入口，依次 `SOURCE` 两个 MySQL 脚本；
+  - `README.md`：同步新数据库、接口、结果文件和启动方式。
+- 接口口径：
+  - `POST /token/create?backend=mysql|redis&userId=10001&device=web`；
+  - `POST /token/verify?backend=mysql|redis`，请求体 `{"token":"..."}`；
+  - `POST /token/revoke?backend=mysql|redis`，请求体 `{"token":"..."}`；
+  - `GET /token/info?backend=mysql|redis`；
+  - `GET /api/bench/results`；`POST /api/bench/reset`。
+- 设计边界：本轮只实现会话 Token 基础，不宣称验证码、限流、审计、健康诊断和正式实验执行器已经完成；这些内容仍按全量计划后续接入。
+- 验证结果：
+  - 已完成源码交叉检查，旧 `TokenStore` 方法引用已清理；
+  - `python -m py_compile tools/seed_data.py` 通过；随后清理了生成的 `__pycache__`；
+  - `npm run build` 在 `frontend` 目录通过，Vite 产物正常生成；
+  - 初次 YAML 解析发现 `ntb:v2:` 的末尾冒号未加引号，已修复为带引号的字符串，并用 PyYAML 复验通过；
+  - 当前机器命令行未发现 `mvn`/`mvnw`；使用 JDK 24 和本地 Maven 缓存做源码编译尝试时，缓存缺少 `spring-data-redis` 中的 `StringRedisTemplate` 类，因此 Java 单元测试和完整构建仍未完成；没有把该阻塞误报为测试通过；
+  - 在不依赖 Redis 客户端类的源码范围内，`BackendType`、`SessionRecord`、`TokenStore`、`MysqlTokenStore` 和 `BenchResultController` 已用 `javac --release 21` 编译通过；
+  - MySQL 8.0.43 客户端可用，3306 端口可达，但 `root` 需要密码且本环境没有 `MYSQL_PASSWORD`，因此没有猜测密码或执行 schema；
+  - 6379 未检测到可用 Redis 监听，现有 `redis-cli.exe` 还遇到 Windows `NtCreateDirectoryObject ... 0xC0000022` 启动错误；本轮没有擅自启动或修改系统服务；
+  - 数据库脚本和 Redis Key 代码已完成，待本机凭据与服务可用后执行一次真实 smoke test。
+
+### CHG-DOC-010：补充 v2.1 实验设计文档
+
+- 日期：2026-12-21
+- 新增文件：`docs/EXPERIMENT_DESIGN.md`。
+- 内容：明确实验问题、控制变量、业务场景、`bench_raw.csv`/`bench_summary.csv`/`bench_manifest.json` 三层产物、预热排除规则、指标定义、解读边界和五个前端模块的真实数据口径。
+- 作用：把之前的讨论结论从计划文件中单独提炼为实验基线，后续代码和汇报材料不得悄悄改变这些参数。
+
+### CHG-CONFIG-011：增加本机密码配置入口并绑定现有 Redis 目录
+
+- 日期：2026-12-21
+- 来源：用户提供 Redis 安装目录 `D:\Redis`，要求 MySQL 密码由用户自行填入配置文件；用户明确要求任何缺失依赖安装前先征求意见。
+- 新增文件：`java-server/config/application-local.yml`。
+- 修改文件：`java-server/src/main/resources/application.yml`、`README.md`。
+- 具体变化：
+  - `application.yml` 增加 `optional:file:./config/application-local.yml` 导入；从 `java-server` 目录启动时会自动读取本机配置；
+  - `application-local.yml` 预留 `spring.datasource.password`，当前值是明显的中文占位文字，用户只需把它替换为真实 MySQL root 密码；
+  - Redis 配置绑定到 `127.0.0.1:6379`，默认密码为空，匹配现有 `D:\Redis\redis.conf` 未启用 `requirepass` 的状态；
+  - README 增加 `D:\Redis\start.bat`/`redis-server.exe` 启动说明和密码填写位置；
+  - 已确认 `D:\Redis` 中已有完整 Redis 程序，不重复安装 Redis；
+  - 直接执行现有 `redis-server.exe --version` 和 `redis-cli.exe --version` 时，当前受限执行环境返回 Windows `NtCreateDirectoryObject ... 0xC0000022`；这属于运行权限限制，不判定为 Redis 文件缺失；
+  - 当前缺少 Maven 或完整 Maven 依赖缓存，尚未安装任何软件，等待用户选择安装方案后再处理。
+
+### CHG-ENV-012：安装 Maven、落地本机依赖并完成双后端 smoke test
+
+- 日期：2026-12-21
+- 来源：用户已填好 MySQL 密码，并明确允许将缺失组件安装到 D 盘根目录。
+- 环境安装：
+  - 从 Apache Maven 官方下载页获取 Maven 3.10.3 binary zip；
+  - 下载文件 SHA-512 与官方 `.sha512` 文件一致后才解压；
+  - 安装目录：`D:\apache-maven`；
+  - 没有修改系统 PATH，项目内验证统一使用 `D:\apache-maven\bin\mvn.cmd`；
+  - Maven 拉齐了 Spring Boot、Spring Data Redis、MySQL Connector、Surefire、Mockito 等 `pom.xml` 依赖；安装过程中的临时压缩包和工作区解压目录已清理。
+- 测试稳定性修复：
+  - 新增 `java-server/src/test/resources/mockito-extensions/org.mockito.plugins.MockMaker`，指定 `mock-maker-subclass`，避免当前 JDK 24/中文用户目录下 Byte Buddy agent 外部自附加失败；
+  - 调整 `TokenServiceTest`：只在需要的测试中配置 mock，修正路由调用次数断言；
+  - `mvn test` 结果：4 个测试通过、0 失败、0 错误；
+  - `mvn package -DskipTests` 结果：构建成功，生成 `java-server/target/token-bench-1.0.0.jar`。
+- 本机数据库和服务：
+  - 使用 `java-server/config/application-local.yml` 中的密码连接 MySQL；密码未输出到日志；
+  - 执行 `java-server/src/main/resources/schema.sql` 成功，`nosql_token_bench` 已创建/更新，`tb_user_account` 查询到 20 条种子用户；脚本没有 DROP 操作；
+  - 发现绝对路径传给 `D:\Redis\redis-server.exe` 会被 Redis Windows/MSYS 层误转换为 `/Redis/...`，改为在 `D:\Redis` 工作目录使用相对参数 `.\redis.conf` 后启动成功；Redis 8.10.1 监听 6379，当前配置未启用密码；
+  - 8080 已被另一项目 `D:\文档\机器学习\动手学机器学习教学\ML_Final_work\frontend` 的 `node.exe` 占用；未停止无关进程，本项目临时使用 `--server.port=8081` 启动；
+  - Java 日志确认 MySQL Hikari 连接成功，Tomcat 8081 启动成功。
+- 双后端 smoke test（Java 8081）：
+
+  | 后端 | `/token/info` | 创建 | 验证 | 撤销后验证 |
+  |---|---|---|---|---|
+  | MySQL | `UP` | 成功 | `valid=true` | `valid=false` |
+  | Redis | `UP` | 成功 | `valid=true` | `valid=false` |
+
+- 结论：本轮的双存储路由、MySQL schema、Redis TTL 存储、安全验证链路和本机启动链路已经从源码校验推进到真实服务验证；正式大规模压测仍保留到后续实验执行器完成后进行。
+
+### CHG-BE-013：补齐真实业务模块、健康诊断和实验生命周期 API
+
+- 日期：2026-12-21
+- 来源：用户确认设计方案后开始本轮优化；本机 MySQL 密码已配置，允许将缺少组件安装到 D 盘根目录。
+- 新增 Java 业务服务：
+  - `VerificationCodeService`：Redis 使用 `ntb:v2:verify:{scene}:{userId}` + TTL；MySQL 写入 `tb_verification_code`，校验成功后 Redis 删除 Key、MySQL 写入 `used_at`；接口返回 `demoCode` 只用于本机课堂演示，明文不写入存储；
+  - `RateLimitService`：Redis 使用原子计数器和窗口 TTL；MySQL 使用 `tb_rate_limit_event` 的固定窗口 upsert，并记录 blocked 次数；
+  - `AuditService`：现场 API 写入 `tb_login_audit`；旧 `/token/*` 正式压测路径不调用审计旁路，避免改变 benchmark 变量；
+  - `HealthService`：分别检查 Java、MySQL、Redis、7 张正式表、结果目录和 runner 文件，提供可定位的状态、耗时和错误信息。
+- 新增接口：
+  - `/api/auth/session/create|verify|revoke`；
+  - `/api/auth/verification/send|verify`；
+  - `/api/auth/rate-limit/check`；
+  - `/api/health/summary`、`/api/health/details`、`/api/health/ready`；
+  - `/api/explorer/overview`、`/api/explorer/mysql`、`/api/explorer/redis`；Redis Explorer 严格限制在 `ntb:v2:*`，不返回业务值；
+  - `/api/experiments`、`/{runId}`、`/{runId}/results`、`/{runId}/raw`、`/{runId}/cancel`。
+- 可靠性修复：
+  - Explorer 首次联调发现 MySQL `rows` 是保留字，已改为 `rowCount`，并同步前端字段；
+  - 实验启动限制为本机同时一个 runner，配置会校验后端、操作、并发、请求数、重复次数、预热数和超时范围；
+  - runner 日志、状态 JSON、配置 JSON 均按 `runId` 隔离，Java 负责进程生命周期，Python 只通过 HTTP 调用 Java，不直连数据库。
+
+### CHG-RUN-014：新增 Python v2.1 双层结果执行器
+
+- 日期：2026-12-21
+- 新增文件：`python-loadtest/runner.py`。
+- 实现口径：
+  - 后端、操作、并发档位、请求数、重复次数、预热数和超时均来自 Java 实验配置；默认口径仍为 MySQL/Redis、create/verify、`[1,10,50,100,200,500]`、10,000 请求、3 次重复、5,000 个预热 Token；
+  - 使用标准库 `urllib` + `ThreadPoolExecutor`，不要求再安装新的 Python 压测框架；按批次提交 future，避免大请求数一次性占满客户端内存；
+  - `phase=warmup` 记录保留在 `bench_raw.csv`，但 `bench_summary.csv` 只聚合 `phase=formal`；
+  - 原始层增加 `timeout_count`、`error_rate`、`token_pool_size`、`client_host`；汇总层输出 QPS 范围、中位数延迟、错误率上界、正式样本数和成功标识；
+  - 每次运行生成 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json` 以及 `runs/{runId}.config.json|status.json|log`。
+- 小规模真实 runner smoke test：
+  - `runId`：`run_20261221_091457_b1a440`；
+  - 配置：后端 `mysql,redis`；操作 `create,verify`；并发 `[1,2]`；每档 5 请求；1 次重复；3 个预热 Token；3,000 ms 超时；
+  - 结果：状态 `succeeded`，正式汇总 8 行，原始记录 10 行；这批结果仅用于链路验收，不替代默认规模正式实验。
+
+### CHG-FE-015：把四个前端占位页接入真实接口
+
+- 日期：2026-12-21
+- 新增前端组件：
+  - `LabPage.vue`：可配置后端、操作、并发、请求数、重复、预热和超时，启动/轮询/取消真实实验；
+  - `ExplorerPage.vue`：显示 `tb_` 表结构、列类型、Redis Key 类型和 TTL；
+  - `ConsolePage.vue`：现场创建、验签、撤销会话，并演示验证码和限流；
+  - `HealthPage.vue`：展示六类本机组件检查状态和可定位路径；
+  - `api.js`：统一处理 JSON 请求、HTTP 错误和 API base。
+- 修改 `App.vue`：Overview 启动后轮询 `/api/bench/results` 和 `/api/health/summary`；存在结果文件时从 `PREVIEW DATA` 切换为 `LIVE DATA`，没有 Java 服务时保留预览降级，不让视觉页面空白。
+- 修改 `ThroughputChart.vue`：有真实 `verify` 汇总时按实际并发档位和 QPS 重新计算 Redis/MySQL SVG 折线；没有结果时才使用视觉预览曲线。顶部状态、Overview 指标和趋势图因此会一起从预览态切换到实时态。
+- 修改 `vite.config.js`：开发代理默认指向 `http://localhost:8081`，因为 8080 被另一项目占用；可用 `VITE_BACKEND_URL=http://localhost:8080 npm run dev` 覆盖。
+- 验证：`npm run build` 通过；当前新前端实例可通过 `http://127.0.0.1:5175/` 访问，5174 已被其他进程占用，未强行停止无关服务。
+
+### CHG-TEST-016：本轮完整联调结果
+
+- 日期：2026-12-21
+- Java：`mvn test` 通过，4 个测试全部通过，0 失败、0 错误；`mvn package -DskipTests` 成功生成 `java-server/target/token-bench-1.0.0.jar`。
+- Python：`python -m py_compile python-loadtest/runner.py` 通过。
+- 前端：`npm run build` 通过。
+- 真实服务：Redis 8.10.1 监听 `6379`；Java 连接 MySQL 成功并监听 `8081`；健康接口返回 `UP`，Java/MySQL/Redis/schema/resultDirectory/runner 均为 `UP`。
+- 双后端业务 smoke：MySQL 与 Redis 均完成会话创建、验签、撤销后失效；两者均完成限流检查；Redis 完成验证码发送和成功消费；MySQL schema 仍保持 20 条种子用户。
+- 在增加 `tb_benchmark_result` 原始记录索引后再次运行小规模 runner：`run_20261221_091827_4cc76a`，配置为 3 请求/档、1 次重复、2 个预热 Token；状态 `succeeded`，CSV 仍为 8 条 formal + 2 条 warmup，`tb_benchmark_result` 查询到 10 条该批次原始索引。
+- 未执行：默认规模 72 组正式大实验（2 后端 × 2 操作 × 6 并发 × 3 重复）。原因是该实验会产生大量请求并改变本机数据库/Redis 数据量，保留给用户在前端确认参数后手动启动。
+- 环境提示：测试日志仍有 JDK 24/Byte Buddy agent 路径乱码提示，但测试结果已是 4/4 通过；这不影响 Java 服务启动和本机 API 联调。
+
+### CHG-FE-017：根据现场页面检查进行第二轮视觉精修
+
+- 日期：2026-12-21
+- 来源：用户要求美化界面、去掉句末句号和不必要的换行，并要求数据库区域增加滑块避免整页下拉；本轮先查看 5175 实际页面，再按截图逐页调整。
+- 文案与标题：
+  - Overview、Experiment Lab、Database Explorer、API Console、Health 的中文标题和说明统一移除句末 `。`；
+  - 桌面端页面主标题改为单行显示，缩小标题占高；宽度较小时恢复自然换行，避免移动端横向溢出；
+  - 删除 Sidebar 中的手工 `<br>`，状态说明缩短为 `Vue shell · v2.1 · LIVE DATA`。
+- Explorer 滚动布局：
+  - MySQL 表结构列表和 Redis Key 列表改为两个独立的内部滚动容器；
+  - 面板高度跟随视口计算，保留固定标题区，列表内使用细滚动条和悬停高亮滑块；
+  - 小屏幕下切换为自然高度并限制列表最大高度，保持可操作性。
+- 层次与色彩：
+  - 实验控制台右侧 `Run plan` 从大面积黑色容器改为白色信息面板，只保留顶部黑色识别带和珊瑚色强调线；
+  - 保留 Overview 右侧小尺寸黑色指标卡作为视觉锚点，没有继续扩大黑色面积；
+  - 统一页面顶部留白、标题下间距和说明文字宽度，减少首屏空白与内容跳动。
+- 检查结果：
+  - 已在 `http://127.0.0.1:5175/` 实际查看 Overview、Experiment Lab、Database Explorer、API Console 和 Health 页面；
+  - Explorer 截图确认 MySQL 和 Redis 两列均出现独立滚动条，页面不再需要连续向下拖动查看所有数据；
+  - `npm run build` 通过；本轮只修改前端文案和样式，不改 Java、MySQL、Redis 或压测结果。
+
+### CHG-GIT-018：建立远程仓库基线并隔离本机凭据
+
+- 日期：2026-12-21
+- 来源：用户提供远程仓库 `https://github.com/CLH-captain/nosql-tokenbench`，要求提交当前版本作为后续联调前的保存点。
+- 仓库定位：`tokenbench-nosql-performance-lab`，项目名保持 `TokenBench v2.1`。
+- 新增 `.gitignore`，排除 Maven 构建产物、前端依赖和 dist、Python 缓存、IDE 文件、本机运行日志、压测生成结果以及本机配置文件。
+- 新增 `java-server/config/application-local.example.yml`，只提供 MySQL/Redis 配置字段模板；真实的 `application-local.yml` 不进入仓库。
+- README 增加中英文项目简介，并说明如何从模板生成本机配置文件。
+- 本次提交范围：当前 v2.1 源码、数据库 schema/seed、实验设计、前端页面、压测执行器和升级日志；不包含 MySQL 密码、Redis 本机配置、`target/`、`node_modules/` 或本地压测产物。
+- 目的：为后续真实联调和正式压测建立可回退、可审查的 Git 基线，避免将本机环境差异和凭据带入团队仓库。
+
+## 下一步门禁
+
+视觉方案、Vue 壳层和 v2.1 后端基础已确认。完成本次 Git 基线后，下一轮进入真实联调和正式压测；不得绕过本日志直接把旧 `bench_result.csv` 当作 v2.1 正式统计。

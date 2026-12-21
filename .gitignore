@@ -1,0 +1,36 @@
+# Java / Maven build output
+**/target/
+
+# Frontend dependencies and build output
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Python cache and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+java-server/config/application-local.yml
+
+# Generated benchmark outputs and local run logs
+python-loadtest/bench_raw.csv
+python-loadtest/bench_summary.csv
+python-loadtest/bench_manifest.json
+python-loadtest/bench_result.csv
+python-loadtest/runs/
+tools/seed_manifest.json
+*.log
+
+# IDE and operating-system files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

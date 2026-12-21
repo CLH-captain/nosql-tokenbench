@@ -1,0 +1,13 @@
+# TokenBench 本机开发配置模板
+# 复制为 application-local.yml 后填写本机配置
+# application-local.yml 已被 .gitignore 排除，不要提交真实密码
+
+spring:
+  datasource:
+    username: root
+    password: your_mysql_password
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      password: ""

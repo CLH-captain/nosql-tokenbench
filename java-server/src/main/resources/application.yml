@@ -1,0 +1,50 @@
+server:
+  port: 8080
+  tomcat:
+    threads:
+      max: 600
+    accept-count: 1000
+
+# ============ v2.1 存储配置 ============
+# 两个后端同时注册；请求通过 backend=mysql|redis 选择，不再重启服务切换。
+storage:
+  default-backend: redis
+  redis-key-prefix: "ntb:v2:"
+  session-ttl-seconds: 7200
+  verification-code-ttl-seconds: 300
+
+spring:
+  # 从 java-server/config/application-local.yml 读取本机密码；文件不存在时仍可使用环境变量。
+  config:
+    import: optional:file:./config/application-local.yml
+  datasource:
+    url: jdbc:mysql://localhost:3306/nosql_token_bench?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+    username: root
+    password: "${MYSQL_PASSWORD:}"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 200
+      minimum-idle: 20
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password: "${REDIS_PASSWORD:}"
+      lettuce:
+        pool:
+          max-active: 200
+          max-idle: 200
+          min-idle: 200
+
+# 压测结果文件路径，供实验执行器和前端查询接口使用（相对 Java 服务启动目录）
+bench:
+  raw-path: ../python-loadtest/bench_raw.csv
+  summary-path: ../python-loadtest/bench_summary.csv
+  manifest-path: ../python-loadtest/bench_manifest.json
+  run-log-dir: ../python-loadtest/runs
+  python-command: python
+  runner-script: ../python-loadtest/runner.py
+
+logging:
+  level:
+    com.example.tokenbench: info

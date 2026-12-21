@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TokenBench · UI Preview</title>
+  <style id="hermes-style-direction">
+    /* Hermes-inspired visual direction: structure is TokenBench-specific. */
+    :root {
+      --canvas: #ffffff;
+      --surface: #ffffff;
+      --surface-2: #fafafa;
+      --ink: #171717;
+      --muted: #6f6f6f;
+      --faint: #9b9b9b;
+      --line: #dedede;
+      --line-strong: #bdbdbd;
+      --violet: #171717;
+      --violet-soft: #f0f0f0;
+      --shadow: none;
+      --radius: 2px;
+    }
+    body {
+      background-color: #fff;
+      background-image: linear-gradient(#f0f0f0 1px, transparent 1px), linear-gradient(90deg, #f0f0f0 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    .sidebar { width: 236px; flex-basis: 236px; padding: 18px 10px 12px; background: rgba(255,255,255,.94); border-right: 1px solid #cfcfcf; }
+    .brand { padding: 0 10px 18px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+    .brand-mark { width: 29px; height: 29px; border-radius: 1px; background: #171717; }
+    .brand-mark:before { width: 12px; height: 12px; background: #fff; left: 8px; top: 8px; }
+    .brand-mark:after { display: none; }
+    .brand-name { font-size: 13px; letter-spacing: -.02em; }
+    .brand-sub { font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; text-transform: none; }
+    .nav-label { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; color: #999; padding: 0 12px 8px; }
+    .nav { gap: 1px; }
+    .nav button { border-radius: 0; padding: 9px 12px; font-size: 12px; }
+    .nav button.active { color: #fff; background: #171717; font-weight: 600; }
+    .nav button:hover { border-radius: 0; background: #f0f0f0; }
+    .sidebar-bottom { border-top: 1px solid var(--line); padding: 12px 10px 0; }
+    .env-pill { border-radius: 1px; padding: 4px 7px; }
+    .topbar { height: 58px; padding: 0 22px; background: rgba(255,255,255,.92); border-bottom: 1px solid #cfcfcf; }
+    .crumb { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: #666; }
+    .preview-pill { border-radius: 1px; background: #171717; border-color: #171717; color: #fff; font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; padding: 6px 9px; }
+    .preview-pill .dot { background: #fff !important; box-shadow: none !important; }
+    .quiet-btn, .secondary-btn, .primary-btn { border-radius: 1px; box-shadow: none; }
+    .quiet-btn { background: #fff; border-color: #cfcfcf; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .primary-btn { background: #171717; font-size: 11px; }
+    .secondary-btn { font-size: 11px; }
+    .content { max-width: 1540px; padding: 38px 40px 70px; background: rgba(255,255,255,.65); }
+    .eyebrow { color: #777; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; margin-bottom: 12px; }
+    h1 { font-size: 45px; letter-spacing: -.07em; font-weight: 760; }
+    .lead { font-size: 13px; max-width: 720px; }
+    .hero, .panel, .stat, .health-card { border-radius: 0; box-shadow: none; background: rgba(255,255,255,.92); }
+    .hero { border-color: #cfcfcf; padding: 30px 32px; }
+    .hero:after { display: none; }
+    .hero-title { font-size: 31px; letter-spacing: -.065em; }
+    .hero-copy { font-size: 12px; }
+    .hero-meta { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .hero-meta strong { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 5px; }
+    .hero-metric { border-left: 1px solid #cfcfcf; }
+    .metric-kicker, .metric-note, .stat-label, .stat-foot, .panel-sub, .run-meta, .health-note { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .metric-number { font-size: 55px; }
+    .metric-number span { color: #171717; }
+    .grid-4 { gap: 0; border-top: 1px solid #cfcfcf; border-left: 1px solid #cfcfcf; }
+    .stat { border-radius: 0; border-top: 0; border-left: 0; border-right: 1px solid #cfcfcf; border-bottom: 1px solid #cfcfcf; padding: 16px 17px; }
+    .stat-value { font: 24px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: -.08em; }
+    .two-col, .lab-layout { gap: 0; }
+    .two-col > .panel, .lab-layout > .panel { border-radius: 0; }
+    .two-col > .panel + .panel, .lab-layout > aside { border-left: 0; }
+    .panel-head { border-bottom: 1px solid var(--line); padding-bottom: 11px; }
+    .panel h2 { font-size: 14px; }
+    .legend, .form-label, .detail-stat label, .diag-table th { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .chart-grid-lines { background: repeating-linear-gradient(to bottom, transparent 0, transparent 48px, #ededed 49px, transparent 50px); }
+    .run { border-bottom-color: #e2e2e2; }
+    .run-id, .detail-key, .list-item strong, .table-row span { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .status, .health-ok, .type-tag { border-radius: 1px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .plan-card { border-radius: 0; box-shadow: none; }
+    .segmented button, .field input, .field select, .list-item, .detail-stat, .table-row { border-radius: 1px; }
+    .plan-action { border-radius: 1px; }
+    .explorer-layout { gap: 0; }
+    .explorer-layout > .panel + .panel { border-left: 0; }
+    .toast { border-radius: 1px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+  <style>
+    :root { --canvas:#f6f5f2; --surface:#fffefa; --surface-2:#fbfaf7; --ink:#1e1e1d; --muted:#77756f; --faint:#a7a49d; --line:#e8e6df; --line-strong:#d9d6ce; --violet:#6859e8; --violet-soft:#eeeaff; --redis:#e64950; --redis-soft:#fff0ef; --mysql:#3575d3; --mysql-soft:#edf5ff; --green:#2d956b; --green-soft:#eaf8f1; --amber:#b97826; --amber-soft:#fff6e6; --shadow:0 16px 50px rgba(44,39,25,.05); --radius:16px; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--canvas); }
+    * { box-sizing:border-box; }
+    body { margin:0; min-width:1120px; background:var(--canvas); color:var(--ink); }
+    button,input,select { font:inherit; } button { cursor:pointer; }
+    .shell { min-height:100vh; display:flex; }
+    .sidebar { width:248px; flex:0 0 248px; padding:24px 16px 18px; background:rgba(255,254,250,.78); border-right:1px solid var(--line); display:flex; flex-direction:column; justify-content:space-between; }
+    .brand { display:flex; gap:11px; align-items:center; padding:0 10px 30px; }
+    .brand-mark { width:31px; height:31px; border-radius:10px; background:var(--ink); position:relative; overflow:hidden; }
+    .brand-mark:before,.brand-mark:after { content:""; position:absolute; border-radius:50%; }
+    .brand-mark:before { width:20px; height:20px; background:var(--violet); left:-4px; top:-3px; }
+    .brand-mark:after { width:14px; height:14px; background:#fff; right:-3px; bottom:-2px; opacity:.9; }
+    .brand-name { font-size:14px; font-weight:750; letter-spacing:-.03em; }
+    .brand-sub { font-size:10px; color:var(--faint); margin-top:2px; letter-spacing:.04em; text-transform:uppercase; }
+    .nav-label { padding:0 12px 9px; color:var(--faint); text-transform:uppercase; font-size:10px; letter-spacing:.12em; }
+    .nav { display:grid; gap:4px; }
+    .nav button { border:0; background:transparent; color:var(--muted); display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; text-align:left; font-size:13px; transition:.18s ease; }
+    .nav button:hover { background:#f1efe9; color:var(--ink); }
+    .nav button.active { background:var(--violet-soft); color:#4c40bb; font-weight:650; }
+    .nav-icon { width:18px; text-align:center; font-size:14px; opacity:.8; }
+    .sidebar-bottom { border-top:1px solid var(--line); padding:16px 10px 0; }
+    .env-row { display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--muted); }
+    .env-pill { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); padding:5px 8px; border-radius:999px; color:var(--ink); }
+    .dot { width:6px; height:6px; border-radius:50%; background:var(--green); box-shadow:0 0 0 3px var(--green-soft); }
+    .main { flex:1; min-width:0; }
+    .topbar { height:73px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; padding:0 38px; background:rgba(246,245,242,.75); }
+    .crumb { color:var(--muted); font-size:12px; } .crumb strong { color:var(--ink); font-weight:650; }
+    .top-actions { display:flex; align-items:center; gap:10px; }
+    .preview-pill { display:inline-flex; align-items:center; gap:7px; color:#6354d5; background:var(--violet-soft); border:1px solid #ddd7ff; border-radius:999px; padding:7px 11px; font-size:11px; font-weight:650; }
+    .quiet-btn { border:1px solid var(--line); background:var(--surface); color:var(--muted); border-radius:9px; padding:7px 11px; font-size:12px; }
+    .quiet-btn:hover { border-color:var(--line-strong); color:var(--ink); }
+    .content { max-width:1480px; margin:0 auto; padding:34px 38px 70px; }
+    .view { display:none; animation:rise .25s ease both; } .view.active { display:block; }
+    @keyframes rise { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+    .eyebrow { color:var(--violet); font-size:11px; font-weight:750; letter-spacing:.12em; text-transform:uppercase; margin-bottom:10px; }
+    h1 { font-size:31px; line-height:1.1; letter-spacing:-.055em; margin:0; font-weight:760; } h2 { font-size:16px; letter-spacing:-.025em; margin:0; } h3 { font-size:13px; margin:0; }
+    .lead { color:var(--muted); margin:11px 0 0; font-size:14px; line-height:1.65; max-width:650px; }
+    .page-head { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:26px; } .page-head-actions { display:flex; gap:9px; }
+    .primary-btn { border:0; background:var(--ink); color:#fff; border-radius:10px; padding:10px 15px; font-size:12px; font-weight:650; box-shadow:0 5px 14px rgba(26,24,20,.12); }
+    .primary-btn:hover { background:#353431; transform:translateY(-1px); } .secondary-btn { border:1px solid var(--line-strong); background:var(--surface); color:var(--ink); border-radius:10px; padding:9px 14px; font-size:12px; }
+    .secondary-btn:hover { background:#f7f5f0; }
+    .hero { border:1px solid var(--line); background:var(--surface); border-radius:19px; padding:27px 29px; box-shadow:var(--shadow); display:grid; grid-template-columns:1.25fr .75fr; gap:30px; margin-bottom:18px; overflow:hidden; position:relative; }
+    .hero:after { content:""; width:260px; height:260px; border-radius:50%; position:absolute; right:-105px; top:-125px; border:1px solid #e4defe; box-shadow:0 0 0 24px #f7f4ff,0 0 0 25px #e5dfff; pointer-events:none; }
+    .hero-title { font-size:25px; letter-spacing:-.045em; line-height:1.18; margin:0; max-width:520px; } .hero-copy { color:var(--muted); font-size:13px; line-height:1.7; margin:12px 0 21px; max-width:545px; }
+    .hero-meta { display:flex; gap:21px; color:var(--muted); font-size:11px; } .hero-meta strong { color:var(--ink); display:block; font-size:12px; margin-top:3px; }
+    .hero-metric { border-left:1px solid var(--line); padding-left:27px; display:flex; flex-direction:column; justify-content:center; position:relative; z-index:1; }
+    .metric-kicker { color:var(--muted); font-size:11px; } .metric-number { font-size:48px; line-height:1; letter-spacing:-.075em; font-weight:780; margin:10px 0 7px; } .metric-number span { font-size:19px; letter-spacing:-.03em; color:var(--violet); margin-left:5px; }
+    .metric-note { color:var(--muted); font-size:11px; line-height:1.5; } .metric-note b { color:var(--redis); }
+    .grid-4 { display:grid; grid-template-columns:repeat(4,1fr); gap:13px; margin-bottom:18px; } .stat { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:17px 18px; }
+    .stat-label { color:var(--muted); font-size:11px; } .stat-value { font-size:25px; letter-spacing:-.06em; font-weight:740; margin:9px 0 6px; } .stat-foot { color:var(--faint); font-size:10px; } .stat-foot.up { color:var(--green); } .stat-foot.warn { color:var(--amber); }
+    .comparison { display:flex; gap:8px; font-size:10px; } .comparison span { display:inline-flex; align-items:center; gap:4px; } .comparison i { display:inline-block; width:6px; height:6px; border-radius:50%; } .comparison .redis i { background:var(--redis); } .comparison .mysql i { background:var(--mysql); }
+    .two-col { display:grid; grid-template-columns:1.18fr .82fr; gap:18px; } .panel { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:19px 20px; }
+    .panel-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:15px; } .panel-sub { color:var(--muted); font-size:11px; margin-top:4px; }
+    .legend { display:flex; gap:12px; font-size:10px; color:var(--muted); } .legend span { display:inline-flex; align-items:center; gap:5px; } .legend i { width:7px; height:7px; border-radius:50%; } .legend .redis i { background:var(--redis); } .legend .mysql i { background:var(--mysql); }
+    .chart { height:212px; position:relative; overflow:hidden; } .chart-grid-lines { position:absolute; inset:9px 0 27px; background:repeating-linear-gradient(to bottom,transparent 0,transparent 48px,var(--line) 49px,transparent 50px); opacity:.75; }
+    .chart svg { position:absolute; inset:8px 0 25px; width:100%; height:calc(100% - 33px); overflow:visible; } .chart-labels { position:absolute; left:0; right:0; bottom:0; display:flex; justify-content:space-between; color:var(--faint); font:10px ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .run-list { display:grid; gap:2px; } .run { display:grid; grid-template-columns:74px 1fr auto; align-items:center; gap:11px; border-bottom:1px solid var(--line); padding:12px 0; } .run:last-child { border-bottom:0; padding-bottom:2px; }
+    .run-id { color:var(--muted); font:10px ui-monospace,SFMono-Regular,Menlo,monospace; } .run-name { font-size:12px; font-weight:650; } .run-meta { color:var(--faint); font-size:10px; margin-top:3px; }
+    .status { padding:5px 8px; border-radius:999px; font-size:10px; font-weight:650; } .status.done { color:var(--green); background:var(--green-soft); } .status.running { color:var(--violet); background:var(--violet-soft); } .status.idle { color:var(--muted); background:#f0efeb; }
+    .lab-layout { display:grid; grid-template-columns:1.35fr .65fr; gap:18px; align-items:start; } .form-section { padding:18px 0; border-bottom:1px solid var(--line); } .form-section:first-child { padding-top:0; } .form-section:last-child { border-bottom:0; padding-bottom:0; }
+    .form-label { color:var(--muted); font-size:11px; margin-bottom:8px; display:block; } .segmented { display:flex; gap:7px; flex-wrap:wrap; } .segmented button { border:1px solid var(--line); background:var(--surface-2); color:var(--muted); border-radius:9px; padding:8px 12px; font-size:11px; } .segmented button.selected { border-color:#c8c0ff; color:#4f42bd; background:var(--violet-soft); font-weight:650; }
+    .field-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; } .field input,.field select { width:100%; border:1px solid var(--line); border-radius:9px; padding:9px 10px; background:var(--surface-2); color:var(--ink); font-size:12px; outline:none; } .field input:focus,.field select:focus { border-color:#a89cff; box-shadow:0 0 0 3px var(--violet-soft); }
+    .plan-card { background:var(--ink); color:#fff; border-radius:17px; padding:20px; position:sticky; top:25px; box-shadow:0 20px 45px rgba(26,24,20,.13); } .plan-card .eyebrow { color:#a69cff; } .plan-title { font-size:20px; letter-spacing:-.04em; margin:4px 0 16px; } .plan-row { display:flex; justify-content:space-between; border-top:1px solid rgba(255,255,255,.13); padding:11px 0; color:#bdbab3; font-size:11px; } .plan-row strong { color:#fff; font-weight:600; } .plan-action { width:100%; border:0; background:#fff; color:var(--ink); border-radius:10px; padding:11px; margin-top:18px; font-weight:700; font-size:12px; } .plan-action:hover { background:#f0eeff; } .notice { background:var(--amber-soft); color:#8d5e1e; border:1px solid #f4ddaf; border-radius:10px; padding:10px 12px; line-height:1.5; font-size:11px; margin-top:15px; }
+    .explorer-layout { display:grid; grid-template-columns:.55fr 1.1fr .8fr; gap:12px; align-items:stretch; } .list-card { padding:8px; } .list-item { padding:12px; border-radius:10px; cursor:pointer; } .list-item:hover { background:#f4f2ed; } .list-item.selected { background:var(--violet-soft); } .list-item strong { display:block; font:11px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--ink); } .list-item span { display:block; color:var(--muted); font-size:10px; margin-top:4px; }
+    .detail-head { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:18px; } .type-tag { background:var(--redis-soft); color:var(--redis); padding:5px 8px; border-radius:7px; font:10px ui-monospace,SFMono-Regular,Menlo,monospace; } .detail-key { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all; margin-top:7px; }
+    .detail-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:9px; margin:18px 0; } .detail-stat { background:var(--surface-2); border:1px solid var(--line); border-radius:10px; padding:10px; } .detail-stat label { display:block; color:var(--faint); font-size:10px; } .detail-stat strong { display:block; margin-top:5px; font:12px ui-monospace,SFMono-Regular,Menlo,monospace; }
+    pre { margin:0; background:#20201f; color:#e7e5dd; border-radius:11px; padding:14px; font:11px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace; overflow:auto; } .code-key { color:#a99cff; } .code-value { color:#f09b9f; }
+    .mysql-table { display:grid; gap:8px; } .table-row { display:flex; justify-content:space-between; gap:10px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:var(--surface-2); font-size:11px; } .table-row strong { font-weight:650; } .table-row span { color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .health-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:13px; margin-bottom:18px; } .health-card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:17px; } .health-card-head { display:flex; justify-content:space-between; align-items:center; } .health-name { font-weight:700; font-size:13px; } .health-ok { color:var(--green); background:var(--green-soft); padding:5px 8px; border-radius:999px; font-size:10px; } .health-value { font:25px ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:-.06em; margin:17px 0 8px; } .health-note { color:var(--muted); font-size:11px; }
+    .diag-table { width:100%; border-collapse:collapse; font-size:12px; } .diag-table th,.diag-table td { text-align:left; padding:12px 10px; border-bottom:1px solid var(--line); } .diag-table th { color:var(--faint); font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.09em; } .diag-table td:last-child { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--muted); font-size:11px; }
+    .timeline { display:grid; gap:13px; } .timeline-item { display:grid; grid-template-columns:10px 1fr; gap:10px; } .timeline-dot { width:7px; height:7px; border-radius:50%; background:var(--green); margin-top:5px; box-shadow:0 0 0 4px var(--green-soft); } .timeline-item strong { font-size:11px; } .timeline-item p { color:var(--muted); margin:3px 0 0; font-size:10px; line-height:1.5; }
+    .toast { position:fixed; right:28px; bottom:25px; background:var(--ink); color:white; padding:11px 14px; border-radius:10px; font-size:12px; opacity:0; transform:translateY(8px); pointer-events:none; transition:.2s ease; } .toast.show { opacity:1; transform:none; }
+    @media (max-width:1180px) { .content { padding-left:25px; padding-right:25px; } .topbar { padding:0 25px; } .explorer-layout { grid-template-columns:.5fr 1fr; } .explorer-layout>:last-child { grid-column:1 / -1; } }
+  </style>
+  <style id="stage-direction">
+    /* v2.1 visual pass: a spacious Hermes-inspired control room with a live signal stage. */
+    :root {
+      --canvas: #f4f6f4;
+      --surface: #ffffff;
+      --surface-2: #f7f8f7;
+      --ink: #141716;
+      --muted: #626867;
+      --faint: #9aa19e;
+      --line: #d7dcda;
+      --line-strong: #b8c0bc;
+      --violet: #171918;
+      --violet-soft: #eef1ef;
+      --redis: #ff513d;
+      --redis-soft: #fff0ec;
+      --mysql: #2f6ef5;
+      --mysql-soft: #edf3ff;
+      --green: #00a574;
+      --green-soft: #e5f8f0;
+      --amber: #b87920;
+      --amber-soft: #fff6e3;
+      --radius: 0px;
+      --shadow: 0 22px 60px rgba(17, 23, 20, .08);
+    }
+
+    body {
+      min-width: 1180px;
+      background-color: var(--canvas);
+      background-image: linear-gradient(rgba(26, 34, 30, .055) 1px, transparent 1px), linear-gradient(90deg, rgba(26, 34, 30, .055) 1px, transparent 1px), radial-gradient(circle at 78% 5%, rgba(255,255,255,.95), transparent 34%);
+      background-size: 32px 32px, 32px 32px, auto;
+    }
+
+    .shell { min-height: 100vh; }
+    .sidebar {
+      width: 270px; flex-basis: 270px; padding: 20px 14px 16px; background: rgba(255,255,255,.92);
+      border-right: 1px solid var(--line); position: sticky; top: 0; height: 100vh;
+    }
+    .brand { padding: 0 12px 24px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+    .brand-mark { width: 34px; height: 34px; border-radius: 1px; background: #111313; box-shadow: 7px 7px 0 var(--redis); }
+    .brand-mark:before { width: 14px; height: 14px; background: #fff; left: 10px; top: 10px; }
+    .brand-mark:after { display: none; }
+    .brand-name { font-size: 15px; letter-spacing: -.04em; }
+    .brand-sub { font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+    .nav-label { color: var(--faint); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .16em; padding: 0 14px 10px; }
+    .nav { gap: 5px; }
+    .nav button { border: 1px solid transparent; border-radius: 0; padding: 13px 14px; color: var(--muted); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; transition: background .18s ease, color .18s ease, transform .18s ease, border-color .18s ease; }
+    .nav button:hover { background: #f0f3f1; color: var(--ink); transform: translateX(3px); }
+    .nav button.active { color: #fff; background: #151817; border-color: #151817; box-shadow: 5px 5px 0 var(--redis); font-weight: 700; }
+    .nav-icon { width: 20px; font-size: 15px; }
+    .sidebar-bottom { border-top: 1px solid var(--line); padding: 15px 12px 0; }
+    .env-pill { border-radius: 0; border-color: var(--line-strong); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 6px 8px; }
+    .env-pill .dot, .preview-pill .dot { animation: heartbeat 1.8s ease-in-out infinite; }
+
+    .topbar { height: 68px; padding: 0 34px; background: rgba(244,246,244,.88); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; backdrop-filter: blur(12px); }
+    .crumb { color: var(--muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
+    .crumb strong { color: var(--ink); }
+    .top-actions { gap: 12px; }
+    .telemetry { display: inline-flex; align-items: center; gap: 10px; color: var(--faint); font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+    .telemetry-label { color: var(--muted); }
+    .telemetry-beat { display: inline-flex; align-items: center; gap: 5px; color: var(--green); }
+    .telemetry-beat i { width: 5px; height: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); animation: heartbeat 1.4s ease-in-out infinite; }
+    .preview-pill { border-radius: 0; border-color: #151817; background: #151817; color: #fff; font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; padding: 8px 10px; }
+    .preview-pill .dot { background: var(--redis) !important; box-shadow: 0 0 0 3px rgba(255,81,61,.18) !important; }
+    .quiet-btn, .secondary-btn, .primary-btn { border-radius: 0; box-shadow: none; }
+    .quiet-btn { background: var(--surface); border-color: var(--line-strong); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .primary-btn { background: #151817; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .01em; position: relative; overflow: hidden; transition: transform .18s ease, background .18s ease; }
+    .primary-btn:before { content: ""; position: absolute; inset: 0 auto 0 -120%; width: 70%; background: linear-gradient(100deg, transparent, rgba(255,255,255,.23), transparent); transform: skewX(-20deg); transition: left .45s ease; }
+    .primary-btn:hover { background: #2b302e; transform: translateY(-2px); }
+    .primary-btn:hover:before { left: 135%; }
+    .secondary-btn { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .content { max-width: none; padding: 48px clamp(32px, 5vw, 78px) 100px; }
+    .view.active { animation: pageEnter .55s cubic-bezier(.2,.75,.2,1) both; }
+    .view.active .hero, .view.active .signal-row, .view.active .stat, .view.active .panel, .view.active .health-card { animation: layerEnter .55s cubic-bezier(.2,.75,.2,1) both; }
+    .view.active .stat:nth-child(2), .view.active .panel:nth-child(2), .view.active .health-card:nth-child(2) { animation-delay: .06s; }
+    .view.active .stat:nth-child(3), .view.active .panel:nth-child(3), .view.active .health-card:nth-child(3) { animation-delay: .12s; }
+    .view.active .stat:nth-child(4) { animation-delay: .18s; }
+    .eyebrow { color: var(--redis); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .16em; text-transform: uppercase; margin-bottom: 14px; }
+    h1 { font-size: clamp(42px, 5vw, 70px); line-height: .95; letter-spacing: -.075em; font-weight: 820; max-width: 760px; }
+    .lead { color: var(--muted); margin-top: 18px; font-size: 14px; line-height: 1.75; max-width: 680px; }
+    .page-head { align-items: flex-end; margin-bottom: 34px; }
+    .page-head-actions { padding-bottom: 3px; }
+
+    .hero { min-height: 320px; border: 1px solid #1b201e; background: #111413; color: #fff; border-radius: 0; padding: 44px 48px; box-shadow: 0 24px 72px rgba(17,23,20,.16); grid-template-columns: 1.1fr .9fr; gap: 60px; margin-bottom: 14px; overflow: hidden; position: relative; }
+    .hero:before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.08) 1px, transparent 1px); background-size: 32px 32px; opacity: .34; animation: gridDrift 14s linear infinite; pointer-events: none; }
+    .hero:after { content: ""; position: absolute; left: 0; right: 0; top: -10%; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,81,61,.9), rgba(255,255,255,.7), transparent); box-shadow: 0 0 18px rgba(255,81,61,.8); animation: scanline 5.5s ease-in-out infinite; pointer-events: none; }
+    .hero > * { position: relative; z-index: 1; }
+    .hero .eyebrow { color: #ff705f; }
+    .hero-title { color: #fff; font-size: clamp(34px, 4.2vw, 56px); letter-spacing: -.075em; line-height: .98; max-width: 600px; }
+    .hero-copy { color: #b7c0bc; font-size: 13px; line-height: 1.75; margin-top: 18px; max-width: 560px; }
+    .hero-meta { color: #8f9994; border-top: 1px solid rgba(255,255,255,.16); padding-top: 18px; margin-top: 28px; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .hero-meta strong { color: #fff; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 6px; }
+    .hero-metric { border-left: 1px solid rgba(255,255,255,.22); padding-left: 46px; min-height: 220px; justify-content: center; position: relative; overflow: hidden; }
+    .hero-metric:before { content: ""; position: absolute; width: 230px; height: 230px; border: 1px solid rgba(255,255,255,.18); border-radius: 50%; right: 12px; top: -2px; animation: orbit 12s linear infinite; }
+    .hero-metric:after { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--redis); right: 49px; top: 43px; box-shadow: 0 0 0 7px rgba(255,81,61,.12), 0 0 24px rgba(255,81,61,.85); animation: heartbeat 1.5s ease-in-out infinite; }
+    .hero-metric > * { position: relative; z-index: 1; }
+    .metric-kicker { color: #aab4af; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+    .metric-number { color: #fff; font: 820 78px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: -.12em; margin: 16px 0 10px; animation: metricGlow 2.6s ease-in-out infinite; }
+    .metric-number > span:first-child { color: #fff; font-size: 78px; letter-spacing: -.12em; }
+    .metric-number > span:last-child { color: #ff705f; font-size: 29px; letter-spacing: -.04em; }
+    .metric-note { color: #aab4af; font: 10px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .metric-note b { color: #ff705f; }
+
+    .signal-row { display: grid; grid-template-columns: minmax(200px, .34fr) 1fr auto; gap: 18px; align-items: center; padding: 12px 16px; margin-bottom: 18px; border: 1px solid var(--line); background: rgba(255,255,255,.82); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .signal-label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); letter-spacing: .04em; }
+    .signal-label i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); animation: heartbeat 1.5s ease-in-out infinite; }
+    .signal-track { height: 2px; background: #dce2df; overflow: hidden; }
+    .signal-track span { display: block; width: 38%; height: 100%; background: linear-gradient(90deg, transparent, var(--redis), #ffb09f); animation: stream 2.7s linear infinite; }
+    .signal-reading { display: flex; align-items: center; gap: 12px; color: var(--faint); }
+    .signal-reading strong { color: var(--ink); font-weight: 500; }
+
+    .grid-4 { gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); margin-bottom: 18px; }
+    .stat { min-height: 138px; border-radius: 0; border-top: 0; border-left: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 19px 20px; background: rgba(255,255,255,.92); position: relative; overflow: hidden; transition: transform .22s ease, box-shadow .22s ease, background .22s ease; }
+    .stat:before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--ink); opacity: .12; }
+    .stat:nth-child(1):before { background: var(--redis); opacity: 1; }
+    .stat:nth-child(2):before { background: var(--mysql); opacity: 1; }
+    .stat:nth-child(3):before { background: var(--green); opacity: 1; }
+    .stat:nth-child(4):before { background: var(--ink); opacity: 1; }
+    .stat:hover { background: #fff; transform: translateY(-5px); box-shadow: 0 18px 36px rgba(17,23,20,.1); z-index: 2; }
+    .stat-label, .stat-foot { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; }
+    .stat-value { font: 30px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: -.1em; margin: 14px 0 8px; }
+    .stat:nth-child(1) .stat-value { color: var(--redis); }
+    .comparison { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .two-col, .lab-layout { gap: 18px; }
+    .panel { border-radius: 0; border-color: var(--line); background: rgba(255,255,255,.93); box-shadow: 0 12px 34px rgba(17,23,20,.045); padding: 22px; transition: transform .22s ease, box-shadow .22s ease; }
+    .panel:hover { transform: translateY(-2px); box-shadow: 0 18px 44px rgba(17,23,20,.08); }
+    .panel-head { border-bottom: 1px solid var(--line); padding-bottom: 13px; margin-bottom: 17px; }
+    .panel h2 { font-size: 16px; letter-spacing: -.035em; }
+    .panel-sub, .legend, .run-meta { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .two-col > .panel:first-child .chart { height: 250px; margin: 5px -2px 0; background: #111413; border: 1px solid #242b27; }
+    .two-col > .panel:first-child .chart-grid-lines { inset: 12px 10px 38px; background: repeating-linear-gradient(to bottom, transparent 0, transparent 52px, rgba(255,255,255,.11) 53px, transparent 54px); opacity: 1; }
+    .two-col > .panel:first-child .chart svg { inset: 20px 12px 40px; }
+    .two-col > .panel:first-child .chart-labels { color: #89918d; bottom: 13px; padding: 0 12px; }
+    .chart svg path:first-child { stroke-dasharray: 1100; stroke-dashoffset: 1100; animation: drawPath 2.2s .25s cubic-bezier(.2,.75,.2,1) forwards; }
+    .chart svg path:nth-child(2) { stroke-dasharray: 10 8; stroke-dashoffset: 1100; animation: drawPath 2.2s .4s cubic-bezier(.2,.75,.2,1) forwards; }
+    .chart svg circle { transform-box: fill-box; transform-origin: center; animation: pointPulse 1.9s ease-in-out infinite; }
+    .run { transition: transform .18s ease, background .18s ease; padding: 13px 5px; }
+    .run:hover { background: #f3f6f4; transform: translateX(5px); }
+    .status, .health-ok, .type-tag { border-radius: 0; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .lab-layout { grid-template-columns: 1.28fr .72fr; }
+    .lab-layout > .panel { padding: 28px; }
+    .plan-card { border-radius: 0; background: #111413; box-shadow: 0 22px 55px rgba(17,23,20,.15); padding: 27px; overflow: hidden; }
+    .plan-card:before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.08) 1px, transparent 1px); background-size: 28px 28px; opacity: .18; pointer-events: none; }
+    .plan-card > * { position: relative; z-index: 1; }
+    .plan-card .eyebrow { color: #ff705f; }
+    .plan-title { font-size: 26px; line-height: 1; }
+    .plan-action { border-radius: 0; transition: transform .18s ease, background .18s ease; }
+    .plan-action:hover { background: var(--redis-soft); transform: translateY(-2px); }
+    .notice { border-radius: 0; }
+    .segmented button, .field input, .field select, .list-item, .detail-stat, .table-row { border-radius: 0; }
+    .segmented button.selected { border-color: var(--ink); color: var(--ink); background: #eef1ef; box-shadow: 3px 3px 0 var(--redis); }
+    .field input:focus, .field select:focus { border-color: var(--ink); box-shadow: 3px 3px 0 rgba(255,81,61,.24); }
+    .list-item.selected { background: #eef1ef; border-left: 3px solid var(--redis); }
+    .table-row { transition: transform .18s ease, background .18s ease; }
+    .table-row:hover { transform: translateX(4px); background: #eef1ef; }
+    pre { border-radius: 0; }
+    .health-card { border-radius: 0; transition: transform .2s ease, box-shadow .2s ease; }
+    .health-card:hover { transform: translateY(-4px); box-shadow: 0 18px 38px rgba(17,23,20,.08); }
+    .timeline-dot { animation: heartbeat 1.8s ease-in-out infinite; }
+    .toast { border-radius: 0; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    @keyframes pageEnter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    @keyframes layerEnter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    @keyframes heartbeat { 0%,100% { transform: scale(1); opacity: .8; } 50% { transform: scale(1.32); opacity: 1; } }
+    @keyframes metricGlow { 0%,100% { text-shadow: 0 0 0 rgba(255,81,61,0); } 50% { text-shadow: 0 0 26px rgba(255,81,61,.22); } }
+    @keyframes gridDrift { from { background-position: 0 0; } to { background-position: 32px 32px; } }
+    @keyframes scanline { 0%, 12% { transform: translateY(-20px); opacity: 0; } 25% { opacity: 1; } 82% { opacity: .8; } 100% { transform: translateY(360px); opacity: 0; } }
+    @keyframes orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes stream { from { transform: translateX(-115%); } to { transform: translateX(290%); } }
+    @keyframes drawPath { to { stroke-dashoffset: 0; } }
+    @keyframes pointPulse { 0%,100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.8); opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *:before, *:after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .001ms !important; }
+    }
+    @media (max-width: 1300px) { .telemetry { display: none; } .hero { gap: 34px; } }
+  </style>
+  <style id="soft-stage-correction">
+    /* Keep the visual signature, reduce the black mass: white work surface + one dark metric tile. */
+    .hero {
+      min-height: 276px;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      gap: 46px;
+      padding: 36px 42px;
+      background: rgba(255,255,255,.96);
+      color: var(--ink);
+      border-color: var(--line-strong);
+      box-shadow: 0 18px 50px rgba(17,23,20,.09);
+    }
+    .hero:before {
+      background-image: linear-gradient(rgba(26,34,30,.065) 1px, transparent 1px), linear-gradient(90deg, rgba(26,34,30,.065) 1px, transparent 1px);
+      opacity: .45;
+    }
+    .hero:after { box-shadow: 0 0 14px rgba(255,81,61,.58); }
+    .hero .eyebrow { color: var(--redis); }
+    .hero-title { color: var(--ink); font-size: clamp(32px, 3.8vw, 50px); }
+    .hero-copy { color: var(--muted); }
+    .hero-meta { color: var(--faint); border-top-color: var(--line); }
+    .hero-meta strong { color: var(--ink); }
+    .hero-metric {
+      width: 100%; max-width: 300px; min-height: 184px; align-self: center; justify-self: end;
+      padding: 26px 27px; border-left: 0; background: #111413; box-shadow: 10px 10px 0 var(--redis);
+    }
+    .hero-metric:before { width: 170px; height: 170px; right: -10px; top: 7px; }
+    .hero-metric:after { right: 31px; top: 30px; }
+    @media (max-width: 1300px) { .hero { grid-template-columns: minmax(0, 1fr) 280px; gap: 32px; } }
+  </style>
+  <style id="surface-correction">
+    /* Secondary dark surfaces become light instruments; black remains reserved for small controls. */
+    .two-col > .panel:first-child .chart {
+      background: #f0f3f1;
+      border-color: var(--line-strong);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.75);
+    }
+    .two-col > .panel:first-child .chart-grid-lines {
+      background: repeating-linear-gradient(to bottom, transparent 0, transparent 52px, rgba(31,43,37,.11) 53px, transparent 54px);
+    }
+    .two-col > .panel:first-child .chart-labels { color: var(--faint); }
+
+    .plan-card {
+      background: #e9eeeb;
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-left: 3px solid var(--redis);
+      box-shadow: 12px 12px 0 #dfe6e1;
+    }
+    .plan-card:before {
+      background-image: linear-gradient(rgba(26,34,30,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(26,34,30,.07) 1px, transparent 1px);
+      opacity: .38;
+    }
+    .plan-card .eyebrow { color: var(--redis); }
+    .plan-title { color: var(--ink); }
+    .plan-row { border-top-color: #c9d1cc; color: var(--muted); }
+    .plan-row strong { color: var(--ink); }
+    .plan-action { background: #151817; color: #fff; }
+    .plan-action:hover { background: #2b302e; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar"><div><div class="brand"><div class="brand-mark"></div><div><div class="brand-name">TokenBench</div><div class="brand-sub">auth performance lab</div></div></div><div class="nav-label">Workspace</div><nav class="nav" id="nav"><button class="active" data-view="overview"><span class="nav-icon">⌂</span>总览 <span style="margin-left:auto;color:#a49d91;font-size:10px">01</span></button><button data-view="lab"><span class="nav-icon">◌</span>实验控制台 <span style="margin-left:auto;color:#a49d91;font-size:10px">02</span></button><button data-view="explorer"><span class="nav-icon">⌘</span>数据库 Explorer <span style="margin-left:auto;color:#a49d91;font-size:10px">03</span></button><button data-view="console"><span class="nav-icon">›_</span>API Console <span style="margin-left:auto;color:#a49d91;font-size:10px">04</span></button><button data-view="health"><span class="nav-icon">⊙</span>健康诊断 <span style="margin-left:auto;color:#a49d91;font-size:10px">05</span></button></nav></div><div class="sidebar-bottom"><div class="env-row"><span>Local workspace</span><span class="env-pill"><i class="dot"></i> Ready</span></div><div style="color:var(--faint);font-size:10px;margin-top:12px;line-height:1.55">Visual prototype · v2.1 direction<br/>真实实验接入后替换预览数据</div></div></aside>
+    <section class="main"><header class="topbar"><div class="crumb">TokenBench <span style="color:#b6b1a8">/</span> <strong id="crumb">总览</strong></div><div class="top-actions"><div class="telemetry"><span class="telemetry-label">LOCAL / SIMULATION</span><span class="telemetry-beat"><i></i> FEED ACTIVE</span><span id="telemetryClock">--:--:--</span></div><span class="preview-pill"><i class="dot" style="background:var(--violet);box-shadow:0 0 0 3px var(--violet-soft)"></i> UI PREVIEW</span><button class="quiet-btn" id="logBtn">查看变更日志 ↗</button></div></header>
+      <main class="content">
+        <section class="view active" id="overview"><div class="page-head"><div><div class="eyebrow">Overview / Local experiment</div><h1>登录认证性能实验台</h1><p class="lead">让 MySQL 与 Redis 的行为变得清晰、可比较、可现场解释。这里是 v2.1 的界面方向预览。</p></div><div class="page-head-actions"><button class="secondary-btn" data-go="health">检查环境</button><button class="primary-btn" data-go="lab">新建实验 →</button></div></div><div class="hero"><div><div class="eyebrow">Latest comparison · preview snapshot</div><h2 class="hero-title">Redis 把读取路径压缩成了更短的一条线。</h2><p class="hero-copy">一次实验，两个后端，统一的 Token 场景。正式版本会从实验控制台生成原始记录，再由中位数汇总驱动这里的所有数字。</p><div class="hero-meta"><div>实验批次<strong>run_2026_1220_01</strong></div><div>样本<strong>3 次重复</strong></div><div>状态<strong style="color:var(--green)">已完成</strong></div></div></div><div class="hero-metric"><div class="metric-kicker">Redis / MySQL · verify QPS</div><div class="metric-number">3.8<span>×</span></div><div class="metric-note">Redis 读取吞吐高于 MySQL<br/><b>PREVIEW DATA</b> · 仅用于视觉原型</div></div></div><div class="grid-4"><div class="stat"><div class="stat-label">Redis 读取 QPS</div><div class="stat-value">18,420</div><div class="comparison"><span class="redis"><i></i>Redis</span><span class="mysql"><i></i>MySQL 4,820</span></div></div><div class="stat"><div class="stat-label">P99 延迟</div><div class="stat-value">4.8 <span style="font-size:12px;color:var(--muted);letter-spacing:0">ms</span></div><div class="stat-foot up">↓ 72.6% vs MySQL</div></div><div class="stat"><div class="stat-label">错误率</div><div class="stat-value">0.00<span style="font-size:12px;color:var(--muted);letter-spacing:0">%</span></div><div class="stat-foot up">所有样本均成功</div></div><div class="stat"><div class="stat-label">实验环境</div><div class="stat-value" style="font-size:18px;margin-top:12px">MySQL 8 · Redis 7</div><div class="stat-foot">Local workstation</div></div></div><div class="two-col"><div class="panel"><div class="panel-head"><div><h2>读取吞吐趋势</h2><div class="panel-sub">并发提升时的 verify QPS · 中位数</div></div><div class="legend"><span class="redis"><i></i>Redis</span><span class="mysql"><i></i>MySQL</span></div></div><div class="chart"><div class="chart-grid-lines"></div><svg viewBox="0 0 650 180" preserveAspectRatio="none"><path d="M0 160 C50 153 75 145 105 130 S150 106 190 93 S240 72 280 63 S350 48 390 39 S470 27 520 21 S600 15 650 12" fill="none" stroke="#e64950" stroke-width="3" stroke-linecap="round"/><path d="M0 164 C50 162 80 159 105 154 S155 143 190 135 S245 121 280 111 S350 100 390 93 S470 78 520 69 S600 61 650 55" fill="none" stroke="#3575d3" stroke-width="2.3" stroke-linecap="round" stroke-dasharray="5 5"/><circle cx="650" cy="12" r="4" fill="#e64950"/><circle cx="650" cy="55" r="4" fill="#3575d3"/></svg><div class="chart-labels"><span>1</span><span>10</span><span>50</span><span>100</span><span>200</span><span>500</span></div></div></div><div class="panel"><div class="panel-head"><div><h2>最近实验</h2><div class="panel-sub">按批次保留原始记录</div></div><button class="quiet-btn" data-go="lab">查看全部</button></div><div class="run-list"><div class="run"><div class="run-id">#01 / 12:18</div><div><div class="run-name">Redis vs MySQL · verify</div><div class="run-meta">6 并发档 · 3 次重复</div></div><span class="status done">完成</span></div><div class="run"><div class="run-id">#02 / 11:52</div><div><div class="run-name">Redis · session create</div><div class="run-meta">200 并发 · 20k 请求</div></div><span class="status done">完成</span></div><div class="run"><div class="run-id">#03 / 11:31</div><div><div class="run-name">Environment check</div><div class="run-meta">MySQL · Redis · API</div></div><span class="status done">完成</span></div></div></div></div></section>
+        <section class="view" id="lab"><div class="page-head"><div><div class="eyebrow">Experiment Lab / Configure</div><h1>配置一场对比实验</h1><p class="lead">把变量写清楚，再让系统替你执行两套后端。正式版本会将每个阶段的日志写入实验批次。</p></div><div class="page-head-actions"><button class="secondary-btn" data-go="overview">返回总览</button></div></div><div class="lab-layout"><div class="panel"><div class="form-section"><label class="form-label">实验模式</label><div class="segmented"><button class="selected">MySQL vs Redis</button><button>仅 Redis</button><button>仅 MySQL</button></div></div><div class="form-section"><label class="form-label">测试操作</label><div class="segmented"><button class="selected">创建会话</button><button class="selected">校验 Token</button><button>验证码</button><button>限流</button></div></div><div class="form-section"><label class="form-label">并发档位</label><div class="segmented"><button class="selected">1</button><button class="selected">10</button><button class="selected">50</button><button class="selected">100</button><button class="selected">200</button><button class="selected">500</button></div></div><div class="form-section"><div class="field-grid"><div class="field"><label class="form-label">每档请求数</label><input value="20,000" /></div><div class="field"><label class="form-label">重复次数</label><input value="3" /></div><div class="field"><label class="form-label">读取数据准备</label><input value="5,000 tokens" /></div></div></div><div class="form-section"><label class="form-label">统计口径</label><div style="display:flex;gap:20px;align-items:center;color:var(--muted);font-size:11px"><label><input type="checkbox" checked /> 中位数汇总</label><label><input type="checkbox" checked /> P95 / P99</label><label><input type="checkbox" checked /> 记录错误率</label></div></div><div style="padding-top:18px;display:flex;gap:10px"><button class="primary-btn" id="previewRun">开始实验（预览）</button><button class="secondary-btn">保存配置</button></div></div><aside class="plan-card"><div class="eyebrow">Run plan</div><div class="plan-title">一场完整的对比实验</div><div class="plan-row"><span>后端</span><strong>MySQL + Redis</strong></div><div class="plan-row"><span>操作</span><strong>2 个</strong></div><div class="plan-row"><span>并发档</span><strong>6 个</strong></div><div class="plan-row"><span>正式样本</span><strong>72 条</strong></div><div class="plan-row"><span>预计记录</span><strong>约 2 min</strong></div><button class="plan-action" id="runPlan">运行实验 →</button><div class="notice">当前是 UI 设计预览。正式接入后，这个按钮会创建实验批次，并实时显示进度、日志和结果。</div></aside></div></section>
+        <section class="view" id="explorer"><div class="page-head"><div><div class="eyebrow">Database Explorer / Redis + MySQL</div><h1>数据结构，不藏在代码里。</h1><p class="lead">用一页说明 Token、会话索引、验证码和持久化审计分别落在哪里。</p></div><div class="page-head-actions"><button class="secondary-btn" data-go="console">打开 API Console →</button></div></div><div class="explorer-layout"><div class="panel list-card"><div class="panel-head"><div><h2>Redis Keys</h2><div class="panel-sub">prefix · ntb:v2:</div></div><span class="type-tag">LIVE</span></div><div class="list-item selected"><strong>session:tk_a91f</strong><span>String · TTL 7,184s</span></div><div class="list-item"><strong>user_sessions:10001</strong><span>Sorted Set · 3 members</span></div><div class="list-item"><strong>verify:login:alice</strong><span>String · TTL 286s</span></div><div class="list-item"><strong>rate_limit:127.0.0.1</strong><span>String · 42 requests</span></div></div><div class="panel"><div class="detail-head"><div><div class="eyebrow" style="margin-bottom:6px">Selected key</div><div class="detail-key">ntb:v2:session:tk_a91f6c3e</div></div><span class="type-tag">STRING</span></div><div class="detail-grid"><div class="detail-stat"><label>Value</label><strong>user:10001</strong></div><div class="detail-stat"><label>TTL</label><strong style="color:var(--redis)">7,184 s</strong></div><div class="detail-stat"><label>Purpose</label><strong>登录会话</strong></div></div><pre><span class="code-key">SET</span> <span class="code-value">ntb:v2:session:tk_a91f6c3e</span><br/><span style="color:#b9dfba">"{ userId: 10001, device: 'web' }"</span><br/><br/><span class="code-key">EXPIRE</span> <span class="code-value">ntb:v2:session:tk_a91f6c3e</span> <span style="color:#f4d28a">7200</span></pre><div style="display:flex;gap:8px;margin-top:14px"><button class="secondary-btn">复制 Key</button><button class="secondary-btn" style="color:var(--redis)">注销会话</button></div></div><div class="panel"><div class="panel-head"><div><h2>MySQL tables</h2><div class="panel-sub">nosql_token_bench</div></div></div><div class="mysql-table"><div class="table-row"><strong>user_account</strong><span>6 columns</span></div><div class="table-row"><strong>login_session</strong><span>7 columns</span></div><div class="table-row"><strong>verification_code</strong><span>6 columns</span></div><div class="table-row"><strong>login_audit</strong><span>8 columns</span></div><div class="table-row"><strong>benchmark_result</strong><span>14 columns</span></div></div></div></div></section>
+        <section class="view" id="console"><div class="page-head"><div><div class="eyebrow">API Console / Live interaction</div><h1>把接口调用变成现场演示。</h1><p class="lead">每个操作都对应一个真实业务动作，旁边直接显示它对 Redis 或 MySQL 产生了什么影响。</p></div><div class="page-head-actions"><button class="secondary-btn" data-go="explorer">查看数据结构 →</button></div></div><div class="two-col"><div class="panel"><div class="panel-head"><div><h2>调用 API</h2><div class="panel-sub">Request builder · preview</div></div><span class="status done">Java API ready</span></div><div class="form-section"><label class="form-label">选择操作</label><div class="segmented"><button class="selected">创建会话</button><button>校验 Token</button><button>生成验证码</button><button>查询会话</button></div></div><div class="field-grid" style="margin-top:18px"><div class="field"><label class="form-label">userId</label><input value="10001" /></div><div class="field"><label class="form-label">device</label><input value="web-chrome" /></div><div class="field"><label class="form-label">backend</label><select><option>redis</option><option>mysql</option></select></div></div><button class="primary-btn" id="sendApi" style="margin-top:18px">发送请求 ↗</button></div><div class="panel"><div class="panel-head"><div><h2>Response</h2><div class="panel-sub">200 OK · 18 ms</div></div><span class="type-tag" style="color:var(--green);background:var(--green-soft)">SUCCESS</span></div><pre>{<br/>  <span class="code-key">"valid"</span>: <span style="color:#b9dfba">true</span>,<br/>  <span class="code-key">"backend"</span>: <span class="code-value">"redis"</span>,<br/>  <span class="code-key">"sessionId"</span>: <span class="code-value">"tk_a91f6c3e"</span>,<br/>  <span class="code-key">"expiresIn"</span>: <span style="color:#f4d28a">7200</span><br/>}</pre><div style="margin-top:17px;color:var(--muted);font-size:11px;line-height:1.6">请求完成后，Explorer 页面会显示对应的 Redis Key 和 TTL。这样数据库操作、API 调用和页面结果形成一个可追踪闭环。</div></div></div></section>
+        <section class="view" id="health"><div class="page-head"><div><div class="eyebrow">Health / Local workstation</div><h1>先确认环境，再开始实验。</h1><p class="lead">健康诊断把“哪里出问题了”变成一眼能定位的状态，而不是让现场演示停在连接失败。</p></div><div class="page-head-actions"><button class="primary-btn" id="refreshHealth">刷新诊断</button></div></div><div class="health-grid"><div class="health-card"><div class="health-card-head"><span class="health-name">Java service</span><span class="health-ok">UP</span></div><div class="health-value">18<span style="font-size:12px;color:var(--muted);margin-left:3px">ms</span></div><div class="health-note">localhost:8080 · Spring Boot</div></div><div class="health-card"><div class="health-card-head"><span class="health-name">Redis</span><span class="health-ok">UP</span></div><div class="health-value">1.2<span style="font-size:12px;color:var(--muted);margin-left:3px">ms</span></div><div class="health-note">localhost:6379 · 5,204 keys · 2.4 MB</div></div><div class="health-card"><div class="health-card-head"><span class="health-name">MySQL</span><span class="health-ok">UP</span></div><div class="health-value">3.1<span style="font-size:12px;color:var(--muted);margin-left:3px">ms</span></div><div class="health-note">nosql_token_bench · 8 tables</div></div></div><div class="two-col"><div class="panel"><div class="panel-head"><div><h2>诊断详情</h2><div class="panel-sub">last checked just now</div></div></div><table class="diag-table"><thead><tr><th>Component</th><th>Status</th><th>Detail</th></tr></thead><tbody><tr><td>Token API</td><td><span class="status done">Ready</span></td><td>/token/info · 200 OK</td></tr><tr><td>Redis connection</td><td><span class="status done">Ready</span></td><td>DB 0 · Lettuce pool 200</td></tr><tr><td>MySQL connection</td><td><span class="status done">Ready</span></td><td>Hikari pool 200</td></tr><tr><td>Experiment runner</td><td><span class="status idle">Idle</span></td><td>waiting for configuration</td></tr></tbody></table></div><div class="panel"><div class="panel-head"><div><h2>Recent events</h2><div class="panel-sub">environment timeline</div></div></div><div class="timeline"><div class="timeline-item"><i class="timeline-dot"></i><div><strong>Redis ping succeeded</strong><p>latency 1.2ms · memory within expected range</p></div></div><div class="timeline-item"><i class="timeline-dot"></i><div><strong>MySQL schema loaded</strong><p>database nosql_token_bench · 8 tables detected</p></div></div><div class="timeline-item"><i class="timeline-dot"></i><div><strong>Frontend connected</strong><p>visual prototype is using local preview data</p></div></div></div></div></div></section>
+      </main>
+    </section>
+  </div>
+  <div class="toast" id="toast">这是视觉原型，功能将在正式版本接入。</div>
+  <script>
+    const labels = { overview:'总览', lab:'实验控制台', explorer:'数据库 Explorer', console:'API Console', health:'健康诊断' };
+    const toast = document.getElementById('toast'); let toastTimer;
+    function showToast(message) { toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2400); }
+    function go(view) { document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === view)); document.querySelectorAll('.nav button').forEach(el => el.classList.toggle('active', el.dataset.view === view)); document.getElementById('crumb').textContent = labels[view]; window.scrollTo({ top:0, behavior:'smooth' }); }
+    document.querySelectorAll('.nav button').forEach(button => button.addEventListener('click', () => go(button.dataset.view)));
+    document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => go(button.dataset.go)));
+    document.querySelectorAll('.segmented button').forEach(button => button.addEventListener('click', () => { if (button.parentElement.querySelectorAll('button').length < 5) button.classList.toggle('selected'); else button.classList.add('selected'); }));
+    ['previewRun','runPlan','sendApi','refreshHealth','logBtn'].forEach(id => document.getElementById(id)?.addEventListener('click', () => showToast(id === 'refreshHealth' ? '诊断刷新完成（预览）' : '这是视觉原型，功能将在正式版本接入。')));
+
+    // Dynamic preview layer: visual telemetry only, never presented as real benchmark data.
+    const metric = document.querySelector('#overview .metric-number');
+    if (metric) metric.innerHTML = '<span id="heroRatio">3.8</span><span>×</span>';
+    const overviewHero = document.querySelector('#overview .hero');
+    if (overviewHero && !document.querySelector('.signal-row')) {
+      overviewHero.insertAdjacentHTML('afterend', '<div class="signal-row"><div class="signal-label"><i></i><span id="runnerState">RUNNER READY · PREVIEW STREAM</span></div><div class="signal-track"><span></span></div><div class="signal-reading"><span>LOCAL</span><strong id="liveClock">--:--:--</strong></div></div>');
+    }
+    const statValues = document.querySelectorAll('#overview .stat-value');
+    const redisQps = statValues[0];
+    const p99Value = statValues[1];
+    const heroRatio = document.getElementById('heroRatio');
+    if (redisQps) redisQps.id = 'redisQps';
+    if (p99Value) p99Value.id = 'p99Value';
+
+    function tickClock() {
+      const now = new Date();
+      const value = [now.getHours(), now.getMinutes(), now.getSeconds()].map(v => String(v).padStart(2, '0')).join(':');
+      document.querySelectorAll('#liveClock, #telemetryClock').forEach(el => { el.textContent = value; });
+    }
+    function updatePreviewTelemetry() {
+      if (!redisQps || !p99Value || !heroRatio) return;
+      const qps = 18200 + Math.round(Math.random() * 520);
+      const p99 = (4.5 + Math.random() * .7).toFixed(1);
+      const ratio = (qps / 4820).toFixed(1);
+      redisQps.textContent = qps.toLocaleString('en-US');
+      p99Value.innerHTML = p99 + ' <span style="font-size:12px;color:var(--muted);letter-spacing:0">ms</span>';
+      heroRatio.textContent = ratio;
+      const runner = document.getElementById('runnerState');
+      if (runner) runner.textContent = 'RUNNER READY · SAMPLE ' + String(qps).slice(-3);
+    }
+    tickClock();
+    updatePreviewTelemetry();
+    setInterval(tickClock, 1000);
+    setInterval(updatePreviewTelemetry, 4200);
+  </script>
+</body>
+</html>

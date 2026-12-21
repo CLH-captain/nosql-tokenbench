@@ -1,0 +1,389 @@
+package com.example.tokenbench.service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** 单进程本机实验执行器：Java 负责生命周期，Python 负责并发和 CSV 统计。 */
+@Service
+public class ExperimentService {
+
+    private static final DateTimeFormatter RUN_TIME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
+
+    private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbc;
+    private final AtomicReference<RunningRun> current = new AtomicReference<>();
+    private final String pythonCommand;
+    private final String runnerScript;
+    private final String rawPath;
+    private final String summaryPath;
+    private final String manifestPath;
+    private final String runLogDir;
+    private final String baseUrl;
+
+    public ExperimentService(
+            ObjectMapper objectMapper,
+            JdbcTemplate jdbc,
+            @Value("${bench.python-command:python}") String pythonCommand,
+            @Value("${bench.runner-script:../python-loadtest/runner.py}") String runnerScript,
+            @Value("${bench.raw-path:../python-loadtest/bench_raw.csv}") String rawPath,
+            @Value("${bench.summary-path:../python-loadtest/bench_summary.csv}") String summaryPath,
+            @Value("${bench.manifest-path:../python-loadtest/bench_manifest.json}") String manifestPath,
+            @Value("${bench.run-log-dir:../python-loadtest/runs}") String runLogDir,
+            @Value("${server.port:8080}") int serverPort) {
+        this.objectMapper = objectMapper;
+        this.jdbc = jdbc;
+        this.pythonCommand = pythonCommand;
+        this.runnerScript = runnerScript;
+        this.rawPath = rawPath;
+        this.summaryPath = summaryPath;
+        this.manifestPath = manifestPath;
+        this.runLogDir = runLogDir;
+        this.baseUrl = "http://127.0.0.1:" + serverPort;
+    }
+
+    public synchronized Map<String, Object> start(Map<String, Object> request) {
+        RunningRun active = current.get();
+        if (active != null && active.process().isAlive()) {
+            throw new IllegalStateException("已有实验正在运行：" + active.runId());
+        }
+        Map<String, Object> normalized = normalizeConfig(request == null ? Map.of() : request);
+        String runId = "run_" + LocalDateTime.now().format(RUN_TIME) + "_"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+        Path logDir = resolve(runLogDir);
+        Path configFile = logDir.resolve(runId + ".config.json");
+        Path statusFile = logDir.resolve(runId + ".status.json");
+        Path logFile = logDir.resolve(runId + ".log");
+        try {
+            Files.createDirectories(logDir);
+            Map<String, Object> runnerConfig = new LinkedHashMap<>(normalized);
+            runnerConfig.put("runId", runId);
+            runnerConfig.put("baseUrl", baseUrl);
+            runnerConfig.put("rawPath", resolve(rawPath).toString());
+            runnerConfig.put("summaryPath", resolve(summaryPath).toString());
+            runnerConfig.put("manifestPath", resolve(manifestPath).toString());
+            runnerConfig.put("statusPath", statusFile.toString());
+            runnerConfig.put("startedAt", Instant.now().toString());
+            objectMapper.writerWithDefaultPrettyPrinter().writeValue(configFile.toFile(), runnerConfig);
+            writeStatus(statusFile, status(runId, "queued", "", 0, "等待 Python runner 启动", statusFile, logFile));
+            jdbc.update("INSERT INTO tb_benchmark_run "
+                            + "(run_id, status, config_json, output_dir) VALUES (?, ?, ?, ?)",
+                    runId, "QUEUED", objectMapper.writeValueAsString(runnerConfig), resolve(rawPath).getParent().toString());
+
+            ProcessBuilder builder = new ProcessBuilder(
+                    pythonCommand, resolve(runnerScript).toString(), "--config", configFile.toString());
+            builder.directory(Path.of(System.getProperty("user.dir")).toFile());
+            builder.redirectErrorStream(true);
+            builder.redirectOutput(logFile.toFile());
+            Process process = builder.start();
+            RunningRun running = new RunningRun(runId, process, statusFile, logFile, configFile);
+            current.set(running);
+            updateDatabase(runId, "RUNNING", null);
+            Thread monitor = new Thread(() -> monitor(running), "tokenbench-runner-" + runId);
+            monitor.setDaemon(true);
+            monitor.start();
+            return status(runId, "running", "starting", 0, "实验已启动", statusFile, logFile);
+        } catch (Exception ex) {
+            throw new IllegalStateException("实验启动失败：" + rootMessage(ex), ex);
+        }
+    }
+
+    public Map<String, Object> status(String runId) {
+        validateRunId(runId);
+        Path statusFile = resolve(runLogDir).resolve(runId + ".status.json");
+        if (Files.isRegularFile(statusFile)) {
+            try {
+                return objectMapper.readValue(statusFile.toFile(), new TypeReference<>() {
+                });
+            } catch (IOException ignored) {
+                // fall through to a minimal response
+            }
+        }
+        RunningRun run = current.get();
+        if (run != null && run.runId().equals(runId)) {
+            return status(runId, run.process().isAlive() ? "running" : "finished", "", 0,
+                    "状态文件尚未写出", run.statusFile(), run.logFile());
+        }
+        return Map.of("runId", runId, "status", "unknown", "message", "找不到该实验批次");
+    }
+
+    public synchronized Map<String, Object> cancel(String runId) {
+        validateRunId(runId);
+        RunningRun run = current.get();
+        if (run == null || !run.runId().equals(runId) || !run.process().isAlive()) {
+            return status(runId);
+        }
+        run.process().destroy();
+        updateDatabase(runId, "CANCELLED", "用户请求取消");
+        writeStatus(run.statusFile(), status(runId, "cancelled", "", 0, "已请求取消", run.statusFile(), run.logFile()));
+        return status(runId);
+    }
+
+    public boolean isRunning() {
+        RunningRun run = current.get();
+        return run != null && run.process().isAlive();
+    }
+
+    private void monitor(RunningRun run) {
+        try {
+            int exitCode = run.process().waitFor();
+            Map<String, Object> finalStatus = readStatus(run.statusFile());
+            String state = String.valueOf(finalStatus.getOrDefault("status", exitCode == 0 ? "succeeded" : "failed"));
+            if ("running".equalsIgnoreCase(state) || "queued".equalsIgnoreCase(state)) {
+                state = exitCode == 0 ? "succeeded" : "failed";
+            }
+            updateDatabase(run.runId(), state.toUpperCase(), exitCode == 0 ? null : "runner exit=" + exitCode);
+            if ("succeeded".equalsIgnoreCase(state) || "failed".equalsIgnoreCase(state)) {
+                if ("succeeded".equalsIgnoreCase(state)) {
+                    persistRawResults(run.runId());
+                }
+                finalStatus = new LinkedHashMap<>(finalStatus);
+                finalStatus.put("status", state);
+                finalStatus.put("exitCode", exitCode);
+                finalStatus.put("finishedAt", Instant.now().toString());
+                writeStatus(run.statusFile(), finalStatus);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            updateDatabase(run.runId(), "FAILED", "runner monitor interrupted");
+        } finally {
+            current.compareAndSet(run, null);
+        }
+    }
+
+    private Map<String, Object> normalizeConfig(Map<String, Object> input) {
+        List<String> operations = stringList(input.get("operations"), List.of("create", "verify"));
+        List<String> backends = stringList(input.get("backends"), List.of("mysql", "redis"));
+        List<Integer> concurrency = integerList(input.get("concurrency"), List.of(1, 10, 50, 100, 200, 500));
+        operations = operations.stream().filter(value -> value.equals("create") || value.equals("verify")).distinct().toList();
+        backends = backends.stream().filter(value -> value.equals("mysql") || value.equals("redis")).distinct().toList();
+        concurrency = concurrency.stream().filter(value -> value > 0 && value <= 5000).distinct().sorted().toList();
+        if (operations.isEmpty() || backends.isEmpty() || concurrency.isEmpty()) {
+            throw new IllegalArgumentException("operations、backends、concurrency 不能为空");
+        }
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("operations", operations);
+        config.put("backends", backends);
+        config.put("concurrency", concurrency);
+        config.put("requestsPerLevel", boundedInt(input.get("requestsPerLevel"), 10_000, 1, 2_000_000));
+        config.put("repetitions", boundedInt(input.get("repetitions"), 3, 1, 20));
+        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 5_000, 0, 100_000));
+        config.put("excludeWarmup", Boolean.parseBoolean(String.valueOf(input.getOrDefault("excludeWarmup", true))));
+        config.put("timeoutMs", boundedInt(input.get("timeoutMs"), 10_000, 100, 120_000));
+        return config;
+    }
+
+    private List<String> stringList(Object value, List<String> fallback) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) {
+            return new ArrayList<>(fallback);
+        }
+        return list.stream().map(String::valueOf).toList();
+    }
+
+    private List<Integer> integerList(Object value, List<Integer> fallback) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) {
+            return new ArrayList<>(fallback);
+        }
+        return list.stream().map(item -> {
+            if (item instanceof Number number) {
+                return number.intValue();
+            }
+            return Integer.parseInt(String.valueOf(item));
+        }).toList();
+    }
+
+    private int boundedInt(Object value, int fallback, int min, int max) {
+        int parsed;
+        try {
+            parsed = value instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(value));
+        } catch (Exception ignored) {
+            parsed = fallback;
+        }
+        return Math.max(min, Math.min(max, parsed));
+    }
+
+    private Map<String, Object> status(String runId, String state, String backend, int progress,
+                                       String message, Path statusFile, Path logFile) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("runId", runId);
+        response.put("status", state);
+        response.put("backend", backend);
+        response.put("progress", progress);
+        response.put("message", message);
+        response.put("statusPath", statusFile.toAbsolutePath().toString());
+        response.put("logPath", logFile.toAbsolutePath().toString());
+        return response;
+    }
+
+    private Map<String, Object> readStatus(Path path) {
+        try {
+            return objectMapper.readValue(path.toFile(), new TypeReference<>() {
+            });
+        } catch (Exception ignored) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private void writeStatus(Path path, Map<String, Object> status) {
+        try {
+            Files.createDirectories(path.getParent());
+            objectMapper.writerWithDefaultPrettyPrinter().writeValue(path.toFile(), status);
+        } catch (IOException ex) {
+            throw new IllegalStateException("写入 runner 状态失败", ex);
+        }
+    }
+
+    private void updateDatabase(String runId, String state, String error) {
+        try {
+            if (error == null) {
+                jdbc.update("UPDATE tb_benchmark_run SET status = ?, "
+                                + "started_at = COALESCE(started_at, CURRENT_TIMESTAMP(3)), "
+                                + "finished_at = CASE WHEN ? IN ('SUCCEEDED','FAILED','CANCELLED') "
+                                + "THEN CURRENT_TIMESTAMP(3) ELSE finished_at END WHERE run_id = ?",
+                        state, state, runId);
+            } else {
+                jdbc.update("UPDATE tb_benchmark_run SET status = ?, error_message = ?, "
+                                + "finished_at = CURRENT_TIMESTAMP(3) WHERE run_id = ?", state, error, runId);
+            }
+        } catch (RuntimeException ignored) {
+            // runner 文件是主状态来源，数据库索引失败不应阻断本机执行器回收。
+        }
+    }
+
+    /** 将 raw 文件索引入 MySQL，文件仍是前端和报告的主结果源。 */
+    private void persistRawResults(String runId) {
+        Path file = resolve(rawPath);
+        if (!Files.isRegularFile(file)) {
+            return;
+        }
+        try {
+            List<String> lines = Files.readAllLines(file);
+            if (lines.size() < 2) {
+                return;
+            }
+            List<String> header = csvLine(lines.get(0).replace("\uFEFF", ""));
+            Map<String, Integer> index = new HashMap<>();
+            for (int i = 0; i < header.size(); i++) {
+                index.put(header.get(i).trim(), i);
+            }
+            jdbc.update("DELETE FROM tb_benchmark_result WHERE run_id = ?", runId);
+            for (String line : lines.subList(1, lines.size())) {
+                if (line.isBlank()) {
+                    continue;
+                }
+                List<String> values = csvLine(line);
+                if (!runId.equals(value(values, index, "run_id"))) {
+                    continue;
+                }
+                jdbc.update("INSERT INTO tb_benchmark_result "
+                                + "(run_id, backend, operation, concurrency, repeat_index, phase, total_requests, "
+                                + "success_requests, duration_ms, qps, avg_ms, min_ms, p50_ms, p95_ms, p99_ms, "
+                                + "max_ms, errors, error_rate, token_pool_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        runId,
+                        value(values, index, "backend"),
+                        value(values, index, "operation"),
+                        integer(values, index, "concurrency"),
+                        integer(values, index, "repeat_index"),
+                        value(values, index, "phase"),
+                        integer(values, index, "total_requests"),
+                        integer(values, index, "success_requests"),
+                        decimal(values, index, "duration_ms"),
+                        decimal(values, index, "qps"),
+                        decimal(values, index, "avg_ms"),
+                        decimal(values, index, "min_ms"),
+                        decimal(values, index, "p50_ms"),
+                        decimal(values, index, "p95_ms"),
+                        decimal(values, index, "p99_ms"),
+                        decimal(values, index, "max_ms"),
+                        integer(values, index, "errors"),
+                        decimal(values, index, "error_rate"),
+                        integer(values, index, "token_pool_size"));
+            }
+        } catch (Exception ignored) {
+            // 结果 CSV 和 manifest 已写成功时，索引表故障不覆盖主实验结果；Health/日志可定位。
+        }
+    }
+
+    private List<String> csvLine(String line) {
+        List<String> values = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"') {
+                if (quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    current.append('"');
+                    i++;
+                } else {
+                    quoted = !quoted;
+                }
+            } else if (ch == ',' && !quoted) {
+                values.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(ch);
+            }
+        }
+        values.add(current.toString());
+        return values;
+    }
+
+    private String value(List<String> values, Map<String, Integer> index, String key) {
+        Integer position = index.get(key);
+        return position == null || position >= values.size() ? "" : values.get(position).trim();
+    }
+
+    private int integer(List<String> values, Map<String, Integer> index, String key) {
+        try {
+            return Integer.parseInt(value(values, index, key));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
+    private BigDecimal decimal(List<String> values, Map<String, Integer> index, String key) {
+        try {
+            return new BigDecimal(value(values, index, key));
+        } catch (NumberFormatException ignored) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    private Path resolve(String configured) {
+        return Path.of(configured).toAbsolutePath().normalize();
+    }
+
+    private void validateRunId(String runId) {
+        if (runId == null || !runId.matches("[A-Za-z0-9_-]{1,64}")) {
+            throw new IllegalArgumentException("非法 runId");
+        }
+    }
+
+    private String rootMessage(Exception ex) {
+        Throwable current = ex;
+        while (current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
+    }
+
+    private record RunningRun(String runId, Process process, Path statusFile, Path logFile, Path configFile) {
+    }
+}
