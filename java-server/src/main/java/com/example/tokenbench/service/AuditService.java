@@ -8,6 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.UUID;
 
 /** 只为现场业务 API 记录审计；旧 /token/* 压测路径不调用它，避免污染性能变量。 */
 @Service
@@ -37,5 +38,10 @@ public class AuditService {
             // 审计是旁路能力，不能让演示中的核心认证动作因为审计表异常而整体不可用。
             log.warn("审计写入失败 requestId={}", requestId, ex);
         }
+    }
+
+    public void recordSystem(String action, String result, Map<String, ?> detail) {
+        record("op_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
+                null, "system", action, result, detail);
     }
 }

@@ -146,6 +146,7 @@ curl -X POST "http://localhost:8080/token/verify?backend=redis" \
 - `POST /api/auth/rate-limit/check`：固定窗口限流，可选 `backend`、`subjectKey`、`route`、`limit`、`windowSeconds`；
 - `GET /api/health/summary|details|ready`：区分整体状态和具体故障原因；
 - `GET /api/explorer/overview`：只读查看 `tb_` 表和 `ntb:v2:*` Key 的结构/TTL，不返回敏感值。
+- `GET /api/activity?date=YYYY-MM-DD`：读取最近项目操作或指定日期的操作日志，不记录页面导航等细粒度事件。
 
 正式实验由 `POST /api/experiments` 启动，前端实验控制台会自动轮询 `GET /api/experiments/{runId}`。同一时间只允许运行一个本机实验；可用 `POST /api/experiments/{runId}/cancel` 取消。
 
@@ -179,7 +180,7 @@ npm install
 npm run dev -- --port 5175
 ```
 
-浏览器打开 <http://127.0.0.1:5175/>。当前开发代理默认指向 Java `8081`；如果 Java 使用 8080，可设置 `VITE_BACKEND_URL=http://localhost:8080` 后再启动。页面包含 Hermes-inspired 工程工作台壳层、总览、实验控制台、数据库 Explorer、API Console 和健康诊断。
+浏览器打开 <http://127.0.0.1:5175/>。当前开发代理默认指向 Java `8081`；如果 Java 使用 8080，可设置 `VITE_BACKEND_URL=http://localhost:8080` 后再启动。页面包含 Hermes-inspired 工程工作台壳层、总览、实验控制台、数据库 Explorer、API Console、健康诊断和右侧项目操作日志抽屉。
 
 生产构建：
 

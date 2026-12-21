@@ -18,7 +18,12 @@ export const overviewPreview = {
     ratio: 3.8,
     redisQps: 18420,
     mysqlQps: 4820,
+    redisP99: 4.8,
+    mysqlP99: 16.9,
     p99: 4.8,
+    p99Delta: 71.6,
+    p99Winner: 'Redis',
+    qpsWinner: 'Redis',
     errorRate: '0.00%'
   },
   recentRuns: [

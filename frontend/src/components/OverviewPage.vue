@@ -10,6 +10,12 @@ defineProps({
 })
 
 defineEmits(['navigate'])
+
+function p99DeltaLabel(metrics) {
+  const delta = Number(metrics.p99Delta || 0)
+  if (Math.abs(delta) < 0.1) return '与 MySQL 接近'
+  return delta > 0 ? `↓ ${delta.toFixed(1)}% vs MySQL` : `↑ ${Math.abs(delta).toFixed(1)}% vs MySQL`
+}
 </script>
 
 <template>
@@ -42,7 +48,7 @@ defineEmits(['navigate'])
         <div class="tb-metric-kicker">Redis / MySQL · verify QPS</div>
         <div class="tb-metric-number">{{ metrics.ratio.toFixed(1) }}<span>×</span></div>
           <div class="tb-metric-note">
-            Redis 读取吞吐高于 MySQL ·
+            {{ metrics.qpsWinner }} 读取吞吐更高 ·
             <b>{{ data.live ? 'LIVE DATA' : 'PREVIEW DATA' }}</b> · {{ data.live ? '来自本机结果文件' : '等待真实实验接入' }}
         </div>
       </div>
@@ -61,9 +67,9 @@ defineEmits(['navigate'])
         <div class="tb-comparison"><span><i></i>Redis</span><span><i></i>MySQL {{ metrics.mysqlQps.toLocaleString() }}</span></div>
       </article>
       <article class="tb-stat tb-stat-mysql">
-        <div class="tb-stat-label">P99 延迟</div>
+        <div class="tb-stat-label">{{ metrics.p99Winner }} P99 延迟</div>
         <div class="tb-stat-value">{{ metrics.p99.toFixed(1) }} <small>ms</small></div>
-        <div class="tb-stat-foot tb-positive">↓ 72.6% vs MySQL</div>
+        <div class="tb-stat-foot" :class="metrics.p99Delta >= 0 ? 'tb-positive' : 'tb-negative'">{{ p99DeltaLabel(metrics) }}</div>
       </article>
       <article class="tb-stat tb-stat-success">
         <div class="tb-stat-label">错误率</div>

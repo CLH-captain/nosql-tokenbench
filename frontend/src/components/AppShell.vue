@@ -7,7 +7,7 @@ defineProps({
   live: { type: Boolean, default: false }
 })
 
-defineEmits(['navigate', 'show-log'])
+defineEmits(['navigate', 'show-activity'])
 </script>
 
 <template>
@@ -63,8 +63,8 @@ defineEmits(['navigate', 'show-log'])
             <span>{{ clock }}</span>
           </div>
           <span class="tb-preview-pill"><i class="tb-dot"></i> {{ live ? 'LIVE FEED' : 'UI PREVIEW' }}</span>
-          <button class="tb-quiet-button" type="button" @click="$emit('show-log')">
-            查看变更日志 ↗
+          <button class="tb-quiet-button" type="button" @click="$emit('show-activity')">
+            操作日志 ↗
           </button>
         </div>
       </header>

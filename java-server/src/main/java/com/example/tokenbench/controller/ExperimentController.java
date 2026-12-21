@@ -1,6 +1,7 @@
 package com.example.tokenbench.controller;
 
 import com.example.tokenbench.service.ExperimentService;
+import com.example.tokenbench.service.AuditService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -24,20 +25,26 @@ public class ExperimentController {
 
     private final ExperimentService experiments;
     private final BenchResultController results;
+    private final AuditService audits;
 
-    public ExperimentController(ExperimentService experiments, BenchResultController results) {
+    public ExperimentController(ExperimentService experiments, BenchResultController results, AuditService audits) {
         this.experiments = experiments;
         this.results = results;
+        this.audits = audits;
     }
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> start(@RequestBody(required = false) Map<String, Object> body) {
         try {
-            return ResponseEntity.status(HttpStatus.ACCEPTED).body(experiments.start(body));
+            Map<String, Object> response = experiments.start(body);
+            audits.recordSystem("BENCHMARK_START", "SUCCESS", Map.of("runId", response.get("runId")));
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
         } catch (IllegalStateException ex) {
+            audits.recordSystem("BENCHMARK_START", "REJECTED", Map.of("message", ex.getMessage()));
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("status", "rejected", "message", ex.getMessage()));
         } catch (IllegalArgumentException ex) {
+            audits.recordSystem("BENCHMARK_START", "REJECTED", Map.of("message", ex.getMessage()));
             return ResponseEntity.badRequest().body(Map.of("status", "rejected", "message", ex.getMessage()));
         }
     }

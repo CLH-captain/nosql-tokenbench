@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppShell from './components/AppShell.vue'
+import ActivityDrawer from './components/ActivityDrawer.vue'
 import OverviewPage from './components/OverviewPage.vue'
 import LabPage from './components/LabPage.vue'
 import ExplorerPage from './components/ExplorerPage.vue'
@@ -11,7 +12,7 @@ import { navItems, overviewPreview } from './data/previewData'
 
 const activeView = ref('overview')
 const now = ref(new Date())
-const toastMessage = ref('')
+const activityOpen = ref(false)
 const metrics = ref({ ...overviewPreview.metrics })
 const liveData = ref({ ...overviewPreview, live: false })
 const healthState = ref(null)
@@ -19,7 +20,6 @@ const liveRows = ref([])
 
 let clockTimer
 let metricTimer
-let toastTimer
 
 function applyLiveResults(result) {
   if (!result?.exists || !Array.isArray(result.rows) || !result.rows.length) return
@@ -29,23 +29,32 @@ function applyLiveResults(result) {
   if (!verifyRedis && !verifyMysql) return
   const redisQps = Number(verifyRedis?.qps_median ?? verifyRedis?.qps ?? metrics.value.redisQps)
   const mysqlQps = Number(verifyMysql?.qps_median ?? verifyMysql?.qps ?? metrics.value.mysqlQps)
-  const p99 = Number(verifyRedis?.p99_ms_median ?? verifyRedis?.p99_ms ?? metrics.value.p99)
+  const redisP99 = Number(verifyRedis?.p99_ms_median ?? verifyRedis?.p99_ms ?? metrics.value.redisP99 ?? metrics.value.p99)
+  const mysqlP99 = Number(verifyMysql?.p99_ms_median ?? verifyMysql?.p99_ms ?? metrics.value.mysqlP99 ?? metrics.value.p99)
   const redisErrors = Number(verifyRedis?.error_rate_max ?? verifyRedis?.error_rate ?? 0)
+  const mysqlErrors = Number(verifyMysql?.error_rate_max ?? verifyMysql?.error_rate ?? 0)
+  const p99Delta = mysqlP99 ? Number(((mysqlP99 - redisP99) / mysqlP99 * 100).toFixed(1)) : 0
+  const redisAhead = redisQps >= mysqlQps
   metrics.value = {
     ...metrics.value,
     redisQps: Math.round(redisQps),
     mysqlQps: Math.round(mysqlQps),
-    p99: Number(p99.toFixed(2)),
+    redisP99: Number(redisP99.toFixed(2)),
+    mysqlP99: Number(mysqlP99.toFixed(2)),
+    p99: Number(redisP99.toFixed(2)),
+    p99Delta,
     ratio: mysqlQps ? Number((redisQps / mysqlQps).toFixed(1)) : metrics.value.ratio,
-    errorRate: `${(redisErrors * 100).toFixed(2)}%`
+    errorRate: `${(Math.max(redisErrors, mysqlErrors) * 100).toFixed(2)}%`,
+    p99Winner: redisP99 <= mysqlP99 ? 'Redis' : 'MySQL',
+    qpsWinner: redisAhead ? 'Redis' : 'MySQL'
   }
   liveData.value = {
     ...overviewPreview,
     live: true,
     title: '登录认证性能实验台',
     lead: '数字来自本机真实实验结果；原始记录与正式汇总分层保留，可从实验控制台继续复现',
-    heroTitle: '真实结果已经接入工作台',
-    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，Redis 与 MySQL 使用同一套验签后查询链路`,
+    heroTitle: `${redisAhead ? 'Redis' : 'MySQL'} 在当前读取链路上更快`,
+    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，两种后端使用同一套验签后查询链路，差异来自实际存储路径`,
     sampleText: `${result.rows.length} 条记录`,
     statusText: '已接入',
     batchId: result.rows[0]?.run_id || 'latest'
@@ -80,15 +89,9 @@ function pulsePreviewMetrics() {
   metrics.value = {
     ...metrics.value,
     redisQps,
-    p99: Number((4.5 + Math.random() * 0.7).toFixed(1)),
+    redisP99: Number((4.5 + Math.random() * 0.7).toFixed(1)),
     ratio: Number((redisQps / metrics.value.mysqlQps).toFixed(1))
   }
-}
-
-function showLog() {
-  toastMessage.value = '升级日志已记录在 UPGRADE_CHANGELOG.md'
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { toastMessage.value = '' }, 2600)
 }
 
 onMounted(() => {
@@ -103,7 +106,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(clockTimer)
   clearInterval(metricTimer)
-  clearTimeout(toastTimer)
 })
 </script>
 
@@ -115,7 +117,7 @@ onBeforeUnmount(() => {
     :live="liveData.live"
     :nav-items="navItems"
     @navigate="navigate"
-    @show-log="showLog"
+    @show-activity="activityOpen = true"
   >
     <OverviewPage
       v-if="activeView === 'overview'"
@@ -131,8 +133,6 @@ onBeforeUnmount(() => {
     <ConsolePage v-else-if="activeView === 'console'" />
     <HealthPage v-else-if="activeView === 'health'" />
 
-    <Transition name="tb-toast">
-      <div v-if="toastMessage" class="tb-toast">{{ toastMessage }}</div>
-    </Transition>
   </AppShell>
+  <ActivityDrawer :open="activityOpen" @close="activityOpen = false" />
 </template>

@@ -4,6 +4,10 @@ import { computed } from 'vue'
 const props = defineProps({ rows: { type: Array, default: () => [] } })
 
 const previewLevels = [1, 10, 50, 100, 200, 500]
+const previewSeries = {
+  redis: [11800, 17100, 18800, 18400, 18100, 17900],
+  mysql: [11200, 15400, 17600, 17300, 16900, 16500]
+}
 const verifyRows = computed(() => props.rows.filter(row => row.operation === 'verify' || row.op === 'verify'))
 const levels = computed(() => {
   const values = [...new Set(verifyRows.value.map(row => Number(row.concurrency)).filter(Boolean))].sort((a, b) => a - b)
@@ -13,26 +17,45 @@ const live = computed(() => verifyRows.value.length > 0)
 
 function qps(backend, concurrency) {
   const row = verifyRows.value.find(item => item.backend === backend && Number(item.concurrency) === concurrency)
-  return Number(row?.qps_median ?? row?.qps ?? 0)
+  if (row) return Number(row.qps_median ?? row.qps ?? 0)
+  const index = previewLevels.indexOf(concurrency)
+  return index >= 0 ? previewSeries[backend][index] : 0
 }
 
-function pathFor(backend) {
-  if (!live.value) return backend === 'redis'
-    ? 'M0 160 C50 153 75 145 105 130 S150 106 190 93 S240 72 280 63 S350 48 390 39 S470 27 520 21 S600 15 650 12'
-    : 'M0 164 C50 162 80 159 105 154 S155 143 190 135 S245 121 280 111 S350 100 390 93 S470 78 520 69 S600 61 650 55'
-  const values = levels.value.map(level => qps(backend, level))
-  const max = Math.max(...values, 1)
+const series = computed(() => ({
+  redis: levels.value.map(level => qps('redis', level)),
+  mysql: levels.value.map(level => qps('mysql', level))
+}))
+
+const chartDomain = computed(() => {
+  const values = [...series.value.redis, ...series.value.mysql].filter(value => Number.isFinite(value))
   const min = Math.min(...values, 0)
-  const range = Math.max(max - min, 1)
+  const max = Math.max(...values, 1)
+  const padding = Math.max((max - min) * 0.08, 1)
+  return { min: Math.max(0, min - padding), max: max + padding }
+})
+
+function pointsFor(backend) {
+  const values = series.value[backend]
+  const range = Math.max(chartDomain.value.max - chartDomain.value.min, 1)
   return values.map((value, index) => {
     const x = values.length === 1 ? 0 : (index / (values.length - 1)) * 650
-    const y = 160 - ((value - min) / range) * 142
+    const y = 160 - ((value - chartDomain.value.min) / range) * 142
     return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
   }).join(' ')
 }
 
-const redisPath = computed(() => pathFor('redis'))
-const mysqlPath = computed(() => pathFor('mysql'))
+function endpointFor(backend) {
+  const values = series.value[backend]
+  const value = values[values.length - 1] ?? 0
+  const range = Math.max(chartDomain.value.max - chartDomain.value.min, 1)
+  return { x: 650, y: 160 - ((value - chartDomain.value.min) / range) * 142 }
+}
+
+const redisPath = computed(() => pointsFor('redis'))
+const mysqlPath = computed(() => pointsFor('mysql'))
+const redisEndpoint = computed(() => endpointFor('redis'))
+const mysqlEndpoint = computed(() => endpointFor('mysql'))
 </script>
 
 <template>
@@ -47,8 +70,8 @@ const mysqlPath = computed(() => pathFor('mysql'))
         class="tb-mysql-line"
         :d="mysqlPath"
       />
-      <circle class="tb-redis-point" cx="650" cy="12" r="4"></circle>
-      <circle class="tb-mysql-point" cx="650" cy="55" r="4"></circle>
+      <circle class="tb-redis-point" :cx="redisEndpoint.x" :cy="redisEndpoint.y" r="4"></circle>
+      <circle class="tb-mysql-point" :cx="mysqlEndpoint.x" :cy="mysqlEndpoint.y" r="4"></circle>
     </svg>
     <div class="tb-chart-labels">
       <span v-for="level in levels" :key="level">{{ level }}</span>

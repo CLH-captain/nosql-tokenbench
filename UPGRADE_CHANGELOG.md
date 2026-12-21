@@ -13,6 +13,7 @@
 - Redis：已使用 `D:\Redis\redis.conf` 启动并监听 6379
 - Java：已启动本项目 jar，当前因 8080 被其他项目占用而运行在 8081
 - 真实压测：已完成最终缩小规模批次 `run_20261221_163515_3d5b15`；双后端业务 smoke test、结果审计和正式报告已完成
+- 操作日志：已复用 `tb_login_audit` 提供最近操作和按日期筛选，前端通过右侧抽屉展示消息中心
 
 ## 设计决策记录
 
@@ -524,6 +525,48 @@
   - 结果文件、后端路由、预热排除、精确行数和本机限制都有单独可引用的文字说明。
 - 目的：让另一位开发者能够理解本轮具体改动、复现实验并解释结果，而不是只看到一组没有上下文的 QPS 数字。
 
+### CHG-UI-025：修正真实吞吐图尺度并将 Run Plan 柔化为灰色数据卡
+
+- 日期：2026-12-21
+- 来源：用户现场检查发现 Experiment Lab 右侧 Run Plan 仍有突兀的深色带；Overview 的 Redis/MySQL 吞吐曲线重合，且用户指出两个终点应当不同。
+- 视觉修改文件：`frontend/src/style.css`。
+- Run Plan 修改：
+  - 右侧“一场完整的对比实验”整体改为浅灰绿色数据卡；
+  - 黑色整条顶部带改为浅灰识别带，只保留珊瑚色细线作为状态锚点；
+  - 保留细网格、边框和偏移阴影，继续维持 Hermes-inspired 工程台风格，但降低黑白冲击。
+- 图表问题定位：这不是用户判断失误。旧版 `ThroughputChart.vue` 对 Redis 和 MySQL 每条曲线分别计算 min/max 并独立拉伸到同一高度，因此即使真实 QPS 不同，也会被绘制成近似形状；两个终点圆点还使用了写死的 `cy` 坐标，没有读取真实末点。
+- 图表修复文件：`frontend/src/components/ThroughputChart.vue`。
+- 修复内容：
+  - Redis 与 MySQL 共用同一个数据域和 y 轴尺度；
+  - 真实 `verify` summary 按并发档位生成两条数据序列；
+  - 末端圆点根据各自最后一个 QPS 动态计算，不再写死；
+  - 预览态也改为两套有差异的示例序列，不再用两条高度近似的占位曲线。
+- 同步纠正：`OverviewPage.vue` 不再写死“Redis 高于 MySQL”和“P99 降低 72.6%”，而是根据真实 QPS/P99 计算胜者、差异和正负方向。
+- 验证：最终报告中的 verify 数据会在共享尺度上保留不同终点；前端 `npm run build` 通过。
+
+### CHG-LOG-026：新增项目操作日志消息中心与日期筛选
+
+- 日期：2026-12-21
+- 来源：用户要求右上角按钮不再打开升级日志，而是查看用户对系统做过的有意义操作，并以从右侧滑出的消息中心展示最近记录和指定日期记录。
+- 设计边界：
+  - 记录 API Console 的创建会话、验签后查询、撤销会话、验证码、限流等业务演示动作；
+  - 记录对比实验的启动、完成、失败和取消；
+  - 不记录页面模块切换、打开日志、刷新 Explorer 等细粒度导航动作。
+- 后端新增：`java-server/src/main/java/com/example/tokenbench/controller/ActivityController.java`。
+- 后端修改：`AuditService` 增加系统操作记录入口；`ExperimentController` 记录实验启动；`ExperimentService` 在 runner 完成/失败/取消时记录结果。
+- 数据复用：继续使用现有 `tb_login_audit`，不新建重复日志表；系统级操作使用 `backend=system`，业务动作继续保留 MySQL/Redis backend 标签。
+- 新接口：
+  - `GET /api/activity`：按时间倒序返回最近 50 条操作；
+  - `GET /api/activity?date=YYYY-MM-DD`：返回指定自然日的操作。
+- 前端新增：`frontend/src/components/ActivityDrawer.vue`。
+- 前端修改：`App.vue`、`AppShell.vue`、`style.css`。
+- 交互变化：
+  - 顶部“查看变更日志”改为“操作日志”；
+  - 点击后从右侧滑出消息中心抽屉，带遮罩、关闭按钮和 ESC 关闭；
+  - 默认显示最近发生的操作，日期控件支持切换到当天记录；
+  - 每条消息展示时间、动作、backend、结果状态和易读摘要。
+- 验证结果：`/api/activity?limit=10` 返回真实业务记录；`/api/activity?date=2026-12-21` 返回指定日期记录；Java 单测 4/4 通过；前端构建通过；健康检查保持 `UP`。
+
 ## 下一步门禁
 
-视觉方案、Vue 壳层、v2.1 后端基础、真实联调和缩小规模正式压测已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。
+视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测和项目操作日志已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

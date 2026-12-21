@@ -114,6 +114,18 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 
 遇到任何问题先看 Health，不先猜配置。页面会把问题拆成 Java、MySQL、Redis、schema、结果目录和 runner 六个检查项。
 
+### 4.5 项目操作日志
+
+顶部右侧的“操作日志”按钮会从右侧滑出消息中心，不会把日志卡片固定塞在页面内容里。默认显示最近发生的操作，用户也可以选择日期查看当天记录。
+
+日志只记录有业务意义的动作：
+
+- API Console 中创建、验签查询、撤销会话；
+- 验证码发送/校验和限流检查；
+- 启动、完成、失败或取消一场对比实验。
+
+页面切换、刷新 Explorer、打开日志抽屉等导航动作不记录，避免消息中心被无意义事件淹没。后端接口为 `GET /api/activity`，日期筛选形式为 `GET /api/activity?date=YYYY-MM-DD`。
+
 ## 5. 从前端启动实验
 
 在“实验控制台”选择：
@@ -147,6 +159,8 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 3. 到 Database Explorer 说明结果索引已经落入 `tb_benchmark_run` / `tb_benchmark_result`；
 4. 使用 [正式压测报告](FORMAL_BENCHMARK_REPORT.md) 中的表格解释本机真实差异；
 5. 强调 Redis 在低并发 `create` 领先，但本机高并发和 `verify` 结果接近，避免把实验结论讲成绝对规律。
+
+如果需要说明系统行为，可以点击顶部“操作日志”，展示刚刚进行过的 API 演示和实验操作，以及按日期筛选的效果。
 
 ## 7. 停止本项目服务
 

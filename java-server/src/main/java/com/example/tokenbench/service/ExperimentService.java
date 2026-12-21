@@ -29,6 +29,7 @@ public class ExperimentService {
 
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbc;
+    private final AuditService audits;
     private final AtomicReference<RunningRun> current = new AtomicReference<>();
     private final String pythonCommand;
     private final String runnerScript;
@@ -41,6 +42,7 @@ public class ExperimentService {
     public ExperimentService(
             ObjectMapper objectMapper,
             JdbcTemplate jdbc,
+            AuditService audits,
             @Value("${bench.python-command:python}") String pythonCommand,
             @Value("${bench.runner-script:../python-loadtest/runner.py}") String runnerScript,
             @Value("${bench.raw-path:../python-loadtest/bench_raw.csv}") String rawPath,
@@ -50,6 +52,7 @@ public class ExperimentService {
             @Value("${server.port:8080}") int serverPort) {
         this.objectMapper = objectMapper;
         this.jdbc = jdbc;
+        this.audits = audits;
         this.pythonCommand = pythonCommand;
         this.runnerScript = runnerScript;
         this.rawPath = rawPath;
@@ -150,6 +153,7 @@ public class ExperimentService {
                 state = exitCode == 0 ? "succeeded" : "failed";
             }
             updateDatabase(run.runId(), state.toUpperCase(), exitCode == 0 ? null : "runner exit=" + exitCode);
+            recordFinalActivity(run.runId(), state, exitCode);
             if ("succeeded".equalsIgnoreCase(state) || "failed".equalsIgnoreCase(state)) {
                 if ("succeeded".equalsIgnoreCase(state)) {
                     persistRawResults(run.runId());
@@ -166,6 +170,20 @@ public class ExperimentService {
         } finally {
             current.compareAndSet(run, null);
         }
+    }
+
+    private void recordFinalActivity(String runId, String state, int exitCode) {
+        String action = switch (state.toLowerCase()) {
+            case "succeeded" -> "BENCHMARK_FINISH";
+            case "cancelled" -> "BENCHMARK_CANCEL";
+            default -> "BENCHMARK_FAIL";
+        };
+        String result = switch (state.toLowerCase()) {
+            case "succeeded" -> "SUCCESS";
+            case "cancelled" -> "CANCELLED";
+            default -> "FAILED";
+        };
+        audits.recordSystem(action, result, Map.of("runId", runId, "exitCode", exitCode));
     }
 
     private Map<String, Object> normalizeConfig(Map<String, Object> input) {
