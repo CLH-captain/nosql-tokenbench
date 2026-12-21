@@ -41,11 +41,13 @@ public class ExplorerController {
     @GetMapping("/mysql")
     public Map<String, Object> mysql() {
         List<Map<String, Object>> tables = jdbc.queryForList(
-                "SELECT table_name AS tableName, table_rows AS rowCount, table_comment AS comment "
+                "SELECT table_name AS tableName, table_comment AS comment "
                         + "FROM information_schema.tables WHERE table_schema = DATABASE() "
                         + "AND table_name REGEXP '^tb_' ORDER BY table_name");
         for (Map<String, Object> table : tables) {
             String name = String.valueOf(table.get("tableName"));
+            Long rowCount = jdbc.queryForObject("SELECT COUNT(*) FROM `" + quoteIdentifier(name) + "`", Long.class);
+            table.put("rowCount", rowCount == null ? 0L : rowCount);
             List<Map<String, Object>> columns = jdbc.queryForList(
                     "SELECT column_name AS columnName, data_type AS dataType, is_nullable AS nullable, "
                             + "column_key AS columnKey, column_comment AS comment "
@@ -54,6 +56,11 @@ public class ExplorerController {
             table.put("columns", columns);
         }
         return Map.of("database", "nosql_token_bench", "tables", tables);
+    }
+
+    /** 表名来自受限的 information_schema 查询，仍然转义标识符以保持 SQL 边界清晰。 */
+    private String quoteIdentifier(String identifier) {
+        return identifier.replace("`", "``");
     }
 
     @GetMapping("/redis")

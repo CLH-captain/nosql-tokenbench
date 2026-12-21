@@ -448,6 +448,19 @@
 - 诊断结论：Explorer 的表格行数使用 `information_schema.tables.table_rows`，InnoDB 小表可能显示估算值 0；判断实验索引是否落库必须使用精确 `COUNT(*)`，不能只看 Explorer 的 `rowCount`。
 - 目的：证明前端实验参数契约、Java 生命周期管理、Python runner、双后端业务 API、raw/summary 结果文件和 MySQL 结果索引已经完成一条真实闭环；正式大规模实验仍需单独确认后执行。
 
+### CHG-BE-020：修正 MySQL Explorer 行数显示为精确统计
+
+- 日期：2026-12-21
+- 发现：第一轮联调中 Explorer 使用 `information_schema.tables.table_rows` 展示行数；该字段对 InnoDB 小表是估算值，导致实际有数据的 `tb_benchmark_run` 和 `tb_benchmark_result` 可能显示为 `0 rows`。
+- 修改文件：`java-server/src/main/java/com/example/tokenbench/controller/ExplorerController.java`。
+- 修改内容：
+  - 保留 `information_schema` 用于读取 `tb_` 表名和表注释；
+  - 对每张受限的 `tb_` 表执行 `SELECT COUNT(*)`；
+  - 将精确结果写入现有 `rowCount` 字段，保持前端接口契约不变；
+  - 对动态表名进行反引号标识符转义，避免拼接 SQL 时破坏边界。
+- 验证结果：Java `mvn test` 4/4 通过；服务重打包并重启后 `/api/health/ready` 返回 `UP`；`/api/explorer/mysql` 已显示 `tb_benchmark_run=3`、`tb_benchmark_result=20`、`tb_user_account=20` 等精确行数。
+- 目的：让数据库 Explorer 的展示结果可以直接用于现场讲解和数据库部分验收，不再依赖 InnoDB 的估算值。
+
 ## 下一步门禁
 
 视觉方案、Vue 壳层和 v2.1 后端基础已确认。完成本次 Git 基线后，下一轮进入真实联调和正式压测；不得绕过本日志直接把旧 `bench_result.csv` 当作 v2.1 正式统计。
