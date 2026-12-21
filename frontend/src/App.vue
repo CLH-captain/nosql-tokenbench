@@ -8,7 +8,7 @@ import ExplorerPage from './components/ExplorerPage.vue'
 import ConsolePage from './components/ConsolePage.vue'
 import HealthPage from './components/HealthPage.vue'
 import { apiGet } from './api'
-import { navItems, overviewPreview } from './data/previewData'
+import { baselineRows, navItems, overviewPreview } from './data/previewData'
 
 const activeView = ref('overview')
 const now = ref(new Date())
@@ -17,6 +17,7 @@ const metrics = ref({ ...overviewPreview.metrics })
 const liveData = ref({ ...overviewPreview, live: false })
 const healthState = ref(null)
 const liveRows = ref([])
+const chartRows = computed(() => liveRows.value.length ? liveRows.value : baselineRows)
 
 let clockTimer
 let metricTimer
@@ -24,8 +25,12 @@ let metricTimer
 function applyLiveResults(result) {
   if (!result?.exists || !Array.isArray(result.rows) || !result.rows.length) return
   liveRows.value = result.rows
-  const verifyRedis = result.rows.find(row => row.backend === 'redis' && (row.operation === 'verify' || row.op === 'verify'))
-  const verifyMysql = result.rows.find(row => row.backend === 'mysql' && (row.operation === 'verify' || row.op === 'verify'))
+  const verifyRows = result.rows.filter(row => row.operation === 'verify' || row.op === 'verify')
+  const focusConcurrency = Math.max(...verifyRows.map(row => Number(row.concurrency)).filter(Boolean), 500)
+  const verifyRedis = verifyRows.find(row => row.backend === 'redis' && Number(row.concurrency) === focusConcurrency)
+    || verifyRows.find(row => row.backend === 'redis')
+  const verifyMysql = verifyRows.find(row => row.backend === 'mysql' && Number(row.concurrency) === focusConcurrency)
+    || verifyRows.find(row => row.backend === 'mysql')
   if (!verifyRedis && !verifyMysql) return
   const redisQps = Number(verifyRedis?.qps_median ?? verifyRedis?.qps ?? metrics.value.redisQps)
   const mysqlQps = Number(verifyMysql?.qps_median ?? verifyMysql?.qps ?? metrics.value.mysqlQps)
@@ -37,6 +42,7 @@ function applyLiveResults(result) {
   const redisAhead = redisQps >= mysqlQps
   metrics.value = {
     ...metrics.value,
+    focusConcurrency,
     redisQps: Math.round(redisQps),
     mysqlQps: Math.round(mysqlQps),
     redisP99: Number(redisP99.toFixed(2)),
@@ -53,8 +59,9 @@ function applyLiveResults(result) {
     live: true,
     title: '登录认证性能实验台',
     lead: '数字来自本机真实实验结果；原始记录与正式汇总分层保留，可从实验控制台继续复现',
+    dataMode: 'LIVE DATA',
     heroTitle: `${redisAhead ? 'Redis' : 'MySQL'} 在当前读取链路上更快`,
-    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，两种后端使用同一套验签后查询链路，差异来自实际存储路径`,
+    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，聚焦并发 ${focusConcurrency} 的实际结果，两种后端使用同一套验签后查询链路`,
     sampleText: `${result.rows.length} 条记录`,
     statusText: '已接入',
     batchId: result.rows[0]?.run_id || 'latest'
@@ -83,21 +90,9 @@ function navigate(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-function pulsePreviewMetrics() {
-  if (liveData.value.live) return
-  const redisQps = 18200 + Math.round(Math.random() * 520)
-  metrics.value = {
-    ...metrics.value,
-    redisQps,
-    redisP99: Number((4.5 + Math.random() * 0.7).toFixed(1)),
-    ratio: Number((redisQps / metrics.value.mysqlQps).toFixed(1))
-  }
-}
-
 onMounted(() => {
   clockTimer = setInterval(() => { now.value = new Date() }, 1000)
   metricTimer = setInterval(() => {
-    pulsePreviewMetrics()
     refreshLive()
   }, 4200)
   refreshLive()
@@ -125,7 +120,7 @@ onBeforeUnmount(() => {
       :metrics="metrics"
       :clock="clock"
       :health="healthState"
-      :result-rows="liveRows"
+      :result-rows="chartRows"
       @navigate="navigate"
     />
     <LabPage v-else-if="activeView === 'lab'" @navigate="navigate" />

@@ -15,7 +15,7 @@
 - 压测结果契约切换为 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json`，旧 `bench_result.csv` 仅保留为 legacy；
 - Java 已补齐会话、验证码、限流、审计、健康诊断、Explorer 和实验生命周期 API；
 - `python-loadtest/runner.py` 已支持预热排除、并发执行、P95/P99/错误率/超时数、raw/summary/manifest 三层产物；
-- 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有结果文件时自动显示 `LIVE DATA`，否则降级为明确标注的 `PREVIEW DATA`。
+- 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有结果文件时自动显示 `LIVE DATA`，否则使用最终正式批次作为明确标注的 `TESTED BASELINE`，不再随机生成视觉指标。
 
 完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
 
@@ -180,7 +180,7 @@ npm install
 npm run dev -- --port 5175
 ```
 
-浏览器打开 <http://127.0.0.1:5175/>。当前开发代理默认指向 Java `8081`；如果 Java 使用 8080，可设置 `VITE_BACKEND_URL=http://localhost:8080` 后再启动。页面包含 Hermes-inspired 工程工作台壳层、总览、实验控制台、数据库 Explorer、API Console、健康诊断和右侧项目操作日志抽屉。
+浏览器打开 <http://127.0.0.1:5175/>。当前开发代理默认指向 Java `8081`；如果 Java 使用 8080，可设置 `VITE_BACKEND_URL=http://localhost:8080` 后再启动。页面包含 Hermes-inspired 工程工作台壳层、总览、实验控制台、数据库 Explorer、API Console、健康诊断、右侧项目操作日志抽屉和 MySQL/Redis 多维对比图表。
 
 生产构建：
 
@@ -192,5 +192,7 @@ npm run build
 
 - Redis 适合 Token/会话这类高频、简单 Key 查询，优势主要来自内存数据结构和较低协议/查询开销；
 - MySQL 保留关系约束、持久化、审计和复杂查询能力，代价是 SQL 执行、连接池和事务日志开销；
-- 报告不只比较 QPS，还要同时呈现 P50/P95/P99、错误率、超时数、平均/最小/最大延迟、吞吐曲线和后端健康状态；
+- 总览和实验控制台不只比较 QPS，还会同时呈现 P99 趋势、Redis/MySQL QPS 倍率、创建会话与验签后查询场景柱状对比、P50/P95/P99、错误率、超时数和后端健康状态；
+- 本机结果不要求预先符合“Redis 必须更快”的假设。当前正式批次中 Redis 在低并发 create 和 verify 低并发有优势，但在同机高并发完整 Java 链路下 MySQL 可能接近或领先；这是实验要解释的能力边界，不是需要删除的异常结果；
+- Redis 更容易在独立服务、纯内存 KV、简单读写、TTL/计数器/限流、批量或流水线场景中体现优势；MySQL 的索引和 Buffer Pool 可能让同机点查场景非常接近；
 - 结论必须以同一机器、同一 Java 链路、同一请求口径和原始 CSV 为依据，不把预览数据当成实验结果。

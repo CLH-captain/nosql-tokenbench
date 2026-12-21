@@ -567,6 +567,35 @@
   - 每条消息展示时间、动作、backend、结果状态和易读摘要。
 - 验证结果：`/api/activity?limit=10` 返回真实业务记录；`/api/activity?date=2026-12-21` 返回指定日期记录；Java 单测 4/4 通过；前端构建通过；健康检查保持 `UP`。
 
+### CHG-UI-027：接入正式基线并增加多维对比图表
+
+- 日期：2026-12-21
+- 来源：用户要求总览不要只展示一张读取吞吐图，并要求实验控制台在完成一场对比实验后给出更直观的 MySQL/Redis 能力对比；同时要求确认当前 MySQL 高于 Redis 的结果是否真实，而不是用预期强行修正。
+- 真实数据来源：最终缩小规模正式批次 `run_20261221_163515_3d5b15` 的 `bench_summary.csv`，共 24 条正式汇总，覆盖 `create`、`verify` 两个业务操作、MySQL/Redis 两个后端和 1、10、50、100、200、500 六档并发。
+- 修改文件：
+  - `frontend/src/data/previewData.js`；
+  - `frontend/src/App.vue`；
+  - `frontend/src/components/OverviewPage.vue`；
+  - `frontend/src/components/ComparisonCharts.vue`；
+  - `frontend/src/components/LabPage.vue`；
+  - `frontend/src/style.css`；
+  - `README.md`、`docs/DEMO_RUNBOOK.md`、`docs/EXPERIMENT_DESIGN.md`。
+- 总览基线：
+  - 删除原先会随机变化的视觉预览指标，不再通过定时器伪造 QPS 或 P99；
+  - 服务没有最新结果时，页面使用上述正式批次的 24 条真实 summary 作为 `TESTED BASELINE`，并明确显示批次号和“来自已完成正式压测”；
+  - Java 服务有最新结果时，页面自动切换到最新正式结果，并以最高 verify 并发档位计算总览 KPI；
+  - `ThroughputChart` 和新增图表共用实际数据，不再把预览数据和正式实验结果混在同一个口径里。
+- 新增三类图表：
+  1. `P99 尾延迟趋势`：按并发档位绘制 Redis 和 MySQL 的 P99，使用同一 y 轴尺度，越低越好；
+  2. `QPS 倍率`：按并发档位展示 `Redis QPS / MySQL QPS`，1.00 倍为同速参考线，大于 1 才表示 Redis 吞吐更高；
+  3. `业务场景对比`：在选择的并发档位同时比较 `创建会话` 与 `验签后查询` 的 Redis/MySQL QPS，避免只看 verify 单一场景。
+- 实验控制台：实验状态变为 `succeeded` 后调用 `GET /api/experiments/{runId}/results`，在当前页面追加这场实验自己的三类图表；实验重新启动时清空上一场结果，避免把不同批次的数据误认为同一场实验。
+- 视觉处理：新增图表沿用当前 Hermes-inspired 网格、细边框、珊瑚红/蓝色双后端标识和轻量动效；在窄屏下改为单列布局，减少横向拥挤。
+- 结果解释：本批次 verify 在并发 1 时 Redis QPS `1195.867` 高于 MySQL `1182.804`；并发 10 至 500 时 MySQL QPS 约高于 Redis `4%` 至 `8%`。create 在并发 1 和 10 时 Redis 分别约为 MySQL 的 `1.652` 倍和 `1.301` 倍，50 至 500 时本机 MySQL 略高。这个结果与原始 summary 一致，不是曲线绘制错误。
+- 原因边界：本项目测量的是 `HTTP → Spring Boot → HMAC-SHA256/Token 处理 → 存储查询 → 返回` 的完整业务链路，不是把 Redis 命令和 MySQL SQL 单独放在同一个基准程序中比较。两者在同一台机器上运行时，MySQL 的连接池、索引、Buffer Pool 和本机缓存可能抵消 SQL 的一部分开销；Redis 还可能受到 Java 调度、网络往返、多个命令写入和 Windows 磁盘持久化竞争影响。因此不能把“Redis 通常适合高并发”改写成“任何场景 Redis 必然更快”。
+- 适用场景说明：Redis 更容易领先于独立数据库服务、数据完全在内存、请求是简单 `GET/SET/MGET`、大量并发客户端、TTL/计数器/限流等原子 KV 操作，以及使用批量/流水线减少往返的场景；MySQL 可能领先或接近的条件包括同机运行、单点索引查询、Buffer Pool 命中、共享 Java/HTTP/CPU 链路和 Redis 每次业务动作包含多条命令。
+- 验证：`npm run build` 通过；`git diff --check` 无错误；Java `mvn test` 4/4 通过；`/api/health/ready` 返回 `UP`；`/api/experiments/run_20261221_163515_3d5b15/results` 返回 24 条、覆盖 `create,verify` 和 `mysql,redis` 的正式汇总。
+
 ## 下一步门禁
 
-视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测和项目操作日志已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。
+视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测、项目操作日志和多维结果展示已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

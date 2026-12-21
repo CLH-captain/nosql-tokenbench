@@ -1,0 +1,177 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+
+const props = defineProps({
+  rows: { type: Array, default: () => [] },
+  sourceLabel: { type: String, default: 'RESULT' }
+})
+
+const selectedOperation = ref('verify')
+const selectedLevel = ref(500)
+
+const operations = computed(() => {
+  const values = [...new Set(props.rows.map(row => String(row.operation || row.op || '').toLowerCase()))]
+  return values.filter(value => ['create', 'verify'].includes(value))
+})
+
+const levels = computed(() => [...new Set(props.rows.map(row => Number(row.concurrency)).filter(Boolean))].sort((a, b) => a - b))
+
+watch(operations, values => {
+  if (!values.includes(selectedOperation.value)) selectedOperation.value = values.includes('verify') ? 'verify' : values[0]
+}, { immediate: true })
+
+watch(levels, values => {
+  if (!values.includes(selectedLevel.value)) selectedLevel.value = values[values.length - 1] || 500
+}, { immediate: true })
+
+function rowFor(operation, backend, concurrency) {
+  return props.rows.find(row => String(row.operation || row.op || '').toLowerCase() === operation
+    && String(row.backend).toLowerCase() === backend
+    && Number(row.concurrency) === Number(concurrency))
+}
+
+function metric(operation, backend, concurrency, key) {
+  const row = rowFor(operation, backend, concurrency)
+  return Number(row?.[key] ?? 0)
+}
+
+const p99Series = computed(() => ({
+  redis: levels.value.map(level => metric(selectedOperation.value, 'redis', level, 'p99_ms_median') || metric(selectedOperation.value, 'redis', level, 'p99_ms')),
+  mysql: levels.value.map(level => metric(selectedOperation.value, 'mysql', level, 'p99_ms_median') || metric(selectedOperation.value, 'mysql', level, 'p99_ms'))
+}))
+
+const p99Domain = computed(() => {
+  const values = [...p99Series.value.redis, ...p99Series.value.mysql].filter(Number.isFinite)
+  const max = Math.max(...values, 1)
+  return { min: 0, max: max * 1.08 }
+})
+
+function pathFor(values) {
+  const range = Math.max(p99Domain.value.max - p99Domain.value.min, 1)
+  return values.map((value, index) => {
+    const x = values.length <= 1 ? 0 : (index / (values.length - 1)) * 390
+    const y = 138 - ((value - p99Domain.value.min) / range) * 118
+    return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
+  }).join(' ')
+}
+
+function endpointFor(values) {
+  const value = values[values.length - 1] || 0
+  const range = Math.max(p99Domain.value.max - p99Domain.value.min, 1)
+  return { x: 390, y: 138 - ((value - p99Domain.value.min) / range) * 118 }
+}
+
+const redisP99Path = computed(() => pathFor(p99Series.value.redis))
+const mysqlP99Path = computed(() => pathFor(p99Series.value.mysql))
+const redisP99End = computed(() => endpointFor(p99Series.value.redis))
+const mysqlP99End = computed(() => endpointFor(p99Series.value.mysql))
+
+const ratioRows = computed(() => levels.value.map(level => {
+  const redis = metric(selectedOperation.value, 'redis', level, 'qps_median') || metric(selectedOperation.value, 'redis', level, 'qps')
+  const mysql = metric(selectedOperation.value, 'mysql', level, 'qps_median') || metric(selectedOperation.value, 'mysql', level, 'qps')
+  return { level, redis, mysql, ratio: mysql ? redis / mysql : null }
+}))
+
+const ratioMax = computed(() => Math.max(...ratioRows.value.map(item => item.ratio || 0), 1.05))
+
+function ratioWidth(ratio) {
+  return `${Math.min(((ratio || 0) / ratioMax.value) * 100, 100)}%`
+}
+
+const scenarioBars = computed(() => operations.value.map(operation => ({
+  operation,
+  label: operation === 'create' ? '创建会话' : '验签后查询',
+  redis: metric(operation, 'redis', selectedLevel.value, 'qps_median') || metric(operation, 'redis', selectedLevel.value, 'qps'),
+  mysql: metric(operation, 'mysql', selectedLevel.value, 'qps_median') || metric(operation, 'mysql', selectedLevel.value, 'qps')
+})))
+
+const scenarioMax = computed(() => Math.max(...scenarioBars.value.flatMap(item => [item.redis, item.mysql]), 1))
+
+function barHeight(value) {
+  return `${Math.max((value / scenarioMax.value) * 100, value ? 4 : 0)}%`
+}
+
+function format(value, digits = 0) {
+  return Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: digits })
+}
+
+function winner(redis, mysql) {
+  if (redis === mysql) return '持平'
+  return redis > mysql ? 'Redis 更高' : 'MySQL 更高'
+}
+</script>
+
+<template>
+  <section class="tb-insight-section">
+    <div class="tb-insight-head">
+      <div>
+        <div class="tb-eyebrow">Comparison / Metrics</div>
+        <h2>把一场实验拆成更多可解释的指标</h2>
+        <p>同一批 summary 同一套尺度 观察吞吐 尾延迟和业务场景差异</p>
+      </div>
+      <div class="tb-insight-controls">
+        <label>业务操作
+          <select v-model="selectedOperation">
+            <option v-for="operation in operations" :key="operation" :value="operation">{{ operation === 'create' ? '创建会话' : '验签后查询' }}</option>
+          </select>
+        </label>
+        <label>聚焦并发
+          <select v-model="selectedLevel">
+            <option v-for="level in levels" :key="level" :value="level">{{ level }}</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="tb-insight-grid">
+      <article class="tb-panel tb-insight-card">
+        <div class="tb-panel-head">
+          <div><h3>P99 尾延迟趋势</h3><div class="tb-panel-sub">越低越好 · {{ selectedOperation === 'create' ? '创建会话' : '验签后查询' }}</div></div>
+          <span class="tb-source-chip">{{ sourceLabel }}</span>
+        </div>
+        <div class="tb-mini-line-chart">
+          <div class="tb-mini-grid"></div>
+          <svg viewBox="0 0 390 160" preserveAspectRatio="none" aria-hidden="true">
+            <path class="tb-redis-line" :d="redisP99Path"></path>
+            <path class="tb-mysql-line" :d="mysqlP99Path"></path>
+            <circle class="tb-redis-point" :cx="redisP99End.x" :cy="redisP99End.y" r="4"></circle>
+            <circle class="tb-mysql-point" :cx="mysqlP99End.x" :cy="mysqlP99End.y" r="4"></circle>
+          </svg>
+          <div class="tb-chart-labels"><span v-for="level in levels" :key="level">{{ level }}</span></div>
+        </div>
+        <div class="tb-insight-values"><span><i class="tb-redis-dot"></i>Redis {{ format(metric(selectedOperation, 'redis', selectedLevel, 'p99_ms_median') || metric(selectedOperation, 'redis', selectedLevel, 'p99_ms'), 2) }} ms</span><span><i class="tb-mysql-dot"></i>MySQL {{ format(metric(selectedOperation, 'mysql', selectedLevel, 'p99_ms_median') || metric(selectedOperation, 'mysql', selectedLevel, 'p99_ms'), 2) }} ms</span></div>
+      </article>
+
+      <article class="tb-panel tb-insight-card">
+        <div class="tb-panel-head">
+          <div><h3>QPS 倍率</h3><div class="tb-panel-sub">Redis / MySQL · 1.00 是同速线</div></div>
+          <span class="tb-source-chip">{{ selectedOperation === 'create' ? 'CREATE' : 'VERIFY' }}</span>
+        </div>
+        <div class="tb-ratio-list">
+          <div v-for="item in ratioRows" :key="item.level" class="tb-ratio-row">
+            <span>{{ item.level }}</span>
+            <div class="tb-ratio-track"><i :class="item.ratio >= 1 ? 'redis' : 'mysql'" :style="{ width: ratioWidth(item.ratio) }"></i><b :style="{ left: `${Math.min(100, (1 / ratioMax) * 100)}%` }"></b></div>
+            <strong :class="item.ratio >= 1 ? 'tb-ratio-redis' : 'tb-ratio-mysql'">{{ item.ratio ? item.ratio.toFixed(2) : '—' }}×</strong>
+          </div>
+        </div>
+        <div class="tb-insight-note">倍率大于 1 表示 Redis 更高 小于 1 表示 MySQL 更高</div>
+      </article>
+
+      <article class="tb-panel tb-insight-card">
+        <div class="tb-panel-head">
+          <div><h3>业务场景对比</h3><div class="tb-panel-sub">并发 {{ selectedLevel }} · QPS</div></div>
+          <span class="tb-source-chip">SCENARIO</span>
+        </div>
+        <div class="tb-scene-bars">
+          <div v-for="scene in scenarioBars" :key="scene.operation" class="tb-scene-group">
+            <div class="tb-scene-title"><strong>{{ scene.label }}</strong><span>{{ winner(scene.redis, scene.mysql) }}</span></div>
+            <div class="tb-scene-chart">
+              <div class="tb-scene-column"><i class="redis" :style="{ height: barHeight(scene.redis) }"></i><span>Redis</span><b>{{ format(scene.redis) }}</b></div>
+              <div class="tb-scene-column"><i class="mysql" :style="{ height: barHeight(scene.mysql) }"></i><span>MySQL</span><b>{{ format(scene.mysql) }}</b></div>
+            </div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+</template>

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { apiGet, apiPost } from '../api'
+import ComparisonCharts from './ComparisonCharts.vue'
 
 defineEmits(['navigate'])
 
@@ -15,6 +16,7 @@ const timeoutMs = ref(10000)
 const running = ref(false)
 const runId = ref('')
 const status = ref(null)
+const resultRows = ref([])
 const error = ref('')
 let timer
 
@@ -28,6 +30,7 @@ function toggle(list, value) {
 
 async function startExperiment() {
   error.value = ''
+  resultRows.value = []
   if (!backends.value.length || !operations.value.length || !concurrency.value.length) {
     error.value = '至少选择一个后端 一个操作和一个并发档位'
     return
@@ -57,7 +60,12 @@ async function poll() {
   try {
     status.value = await apiGet(`/experiments/${runId.value}`)
     running.value = ['queued', 'running'].includes(String(status.value.status).toLowerCase())
-    if (running.value) timer = setTimeout(poll, 900)
+    if (running.value) {
+      timer = setTimeout(poll, 900)
+    } else if (String(status.value.status).toLowerCase() === 'succeeded') {
+      const result = await apiGet(`/experiments/${runId.value}/results`)
+      resultRows.value = Array.isArray(result.rows) ? result.rows : []
+    }
   } catch (err) {
     error.value = err.message
     running.value = false
@@ -142,5 +150,11 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div class="tb-progress-meta"><span>{{ status.message || '等待状态更新' }}</span><strong>{{ status.progress || 0 }}%</strong></div>
       <div class="tb-path-grid"><span>log</span><code>{{ status.logPath || 'runner 尚未写出日志路径' }}</code><span>status</span><code>{{ status.statusPath || 'runner 尚未写出状态路径' }}</code></div>
     </section>
+
+    <ComparisonCharts
+      v-if="resultRows.length && String(status?.status).toLowerCase() === 'succeeded'"
+      :rows="resultRows"
+      source-label="LATEST RUN"
+    />
   </section>
 </template>

@@ -1,5 +1,6 @@
 <script setup>
 import ThroughputChart from './ThroughputChart.vue'
+import ComparisonCharts from './ComparisonCharts.vue'
 
 defineProps({
   data: { type: Object, required: true },
@@ -34,7 +35,7 @@ function p99DeltaLabel(metrics) {
 
     <section class="tb-hero">
       <div class="tb-hero-copy">
-        <div class="tb-eyebrow">Latest comparison · {{ data.live ? 'live snapshot' : 'preview snapshot' }}</div>
+        <div class="tb-eyebrow">Latest comparison · {{ data.live ? 'live snapshot' : 'tested baseline' }}</div>
         <h2>{{ data.heroTitle }}</h2>
         <p>{{ data.heroCopy }}</p>
         <div class="tb-hero-meta">
@@ -49,7 +50,7 @@ function p99DeltaLabel(metrics) {
         <div class="tb-metric-number">{{ metrics.ratio.toFixed(1) }}<span>×</span></div>
           <div class="tb-metric-note">
             {{ metrics.qpsWinner }} 读取吞吐更高 ·
-            <b>{{ data.live ? 'LIVE DATA' : 'PREVIEW DATA' }}</b> · {{ data.live ? '来自本机结果文件' : '等待真实实验接入' }}
+            <b>{{ data.dataMode || (data.live ? 'LIVE DATA' : 'BASELINE SNAPSHOT') }}</b> · {{ data.live ? '来自本机结果文件' : '来自已完成正式压测' }}
         </div>
       </div>
     </section>
@@ -62,7 +63,7 @@ function p99DeltaLabel(metrics) {
 
     <div class="tb-stat-grid">
       <article class="tb-stat tb-stat-redis">
-        <div class="tb-stat-label">Redis 读取 QPS</div>
+        <div class="tb-stat-label">Redis verify QPS · c{{ metrics.focusConcurrency }}</div>
         <div class="tb-stat-value">{{ metrics.redisQps.toLocaleString() }}</div>
         <div class="tb-comparison"><span><i></i>Redis</span><span><i></i>MySQL {{ metrics.mysqlQps.toLocaleString() }}</span></div>
       </article>
@@ -74,7 +75,7 @@ function p99DeltaLabel(metrics) {
       <article class="tb-stat tb-stat-success">
         <div class="tb-stat-label">错误率</div>
         <div class="tb-stat-value">{{ metrics.errorRate }}</div>
-        <div class="tb-stat-foot tb-positive">所有样本均成功</div>
+        <div class="tb-stat-foot" :class="metrics.errorRate === '0.00%' ? 'tb-positive' : 'tb-negative'">{{ metrics.errorRate === '0.00%' ? '所有样本均成功' : '存在失败请求' }}</div>
       </article>
       <article class="tb-stat tb-stat-env">
         <div class="tb-stat-label">实验环境</div>
@@ -115,5 +116,7 @@ function p99DeltaLabel(metrics) {
         </div>
       </section>
     </div>
+
+    <ComparisonCharts :rows="resultRows" :source-label="data.live ? 'LIVE RESULT' : 'TESTED BASELINE'" />
   </section>
 </template>

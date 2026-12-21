@@ -86,8 +86,8 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 打开“总览”页面，说明：
 
 - `LIVE DATA` 代表页面读取了 Java 结果接口；
-- `PREVIEW DATA` 只代表 Java 不可用时的视觉降级，不是正式结果；
-- QPS、P50/P95/P99、错误率和最近实验都来自正式结果文件或数据库索引。
+- `TESTED BASELINE` 代表 Java 暂不可用时仍展示最终正式批次的 24 条真实 summary，不是随机预览；
+- QPS、P50/P95/P99、QPS 倍率、业务场景图、错误率和最近实验都来自正式结果文件或数据库索引。
 
 ### 4.2 API Console
 
@@ -154,11 +154,15 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 
 实验成功后：
 
-1. 回到总览查看 QPS 趋势、P50/P95/P99 和错误率；
-2. 到最近实验查看 runId 和状态；
-3. 到 Database Explorer 说明结果索引已经落入 `tb_benchmark_run` / `tb_benchmark_result`；
-4. 使用 [正式压测报告](FORMAL_BENCHMARK_REPORT.md) 中的表格解释本机真实差异；
-5. 强调 Redis 在低并发 `create` 领先，但本机高并发和 `verify` 结果接近，避免把实验结论讲成绝对规律。
+1. 回到总览查看 QPS 趋势、P99 尾延迟趋势、Redis/MySQL QPS 倍率和错误率；
+2. 在总览的“业务场景对比”中切换 `create`/`verify` 和并发档位，说明 Redis 的优势并不是每个场景都相同；
+3. 到最近实验查看 runId 和状态；
+4. 到 Database Explorer 说明结果索引已经落入 `tb_benchmark_run` / `tb_benchmark_result`；
+5. 如果从实验控制台刚完成一场实验，直接在页面下方查看该 run 的三类图表；
+6. 使用 [正式压测报告](FORMAL_BENCHMARK_REPORT.md) 中的表格解释本机真实差异；
+7. 强调 Redis 在低并发 `create` 领先，但本机高并发和 `verify` 结果接近，避免把实验结论讲成绝对规律。
+
+这里的“Redis 可能不如 MySQL”并不表示实验设计相反。当前实验测量的是完整业务链路，而不是单独比较 Redis 命令和 MySQL SQL。MySQL 的索引、Buffer Pool 和连接池可能让同机点查很快；Redis 则会受到 Java/HTTP 调度、多个命令和本机资源竞争影响。答辩时可以进一步说明，Redis 更容易在独立数据库服务、纯 KV 读写、TTL/计数器/限流、多个客户端高并发和批量/流水线场景中拉开差距。
 
 如果需要说明系统行为，可以点击顶部“操作日志”，展示刚刚进行过的 API 演示和实验操作，以及按日期筛选的效果。
 
