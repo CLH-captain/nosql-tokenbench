@@ -430,6 +430,24 @@
 - 本次提交范围：当前 v2.1 源码、数据库 schema/seed、实验设计、前端页面、压测执行器和升级日志；不包含 MySQL 密码、Redis 本机配置、`target/`、`node_modules/` 或本地压测产物。
 - 目的：为后续真实联调和正式压测建立可回退、可审查的 Git 基线，避免将本机环境差异和凭据带入团队仓库。
 
+### CHG-INT-019：完成第一轮真实联调与小规模实验验收
+
+- 日期：2026-12-21
+- 来源：Git 基线建立后进入真实联调阶段；本轮只验证链路，不启动默认规模的 72 组正式大实验。
+- 启动环境：Redis 监听 `6379`；本项目 Java 服务监听 `8081`；Vite 前端监听 `5175`；已有其他项目占用的 `8080` 未停止或修改。
+- 健康诊断：`/api/health/summary`、`/api/health/details` 和 `/api/health/ready` 均返回 `UP`；Java、MySQL、Redis、7 张正式表、结果目录和 Python runner 全部通过检查。
+- 实验配置：后端 `mysql,redis`；操作 `create,verify`；并发 `[1,2]`；每档 3 个正式请求；1 次重复；2 个预热 Token；超时 3000 ms；`excludeWarmup=true`。
+- 实验批次：`run_20261221_151600_55d98d`。
+- 结果：
+  - runner 状态 `succeeded`，退出码 0；
+  - `bench_raw.csv` 产生 10 条数据，其中 2 条 warmup、8 条 formal；
+  - `bench_summary.csv` 产生 8 条正式汇总；
+  - MySQL 精确查询确认 `tb_benchmark_run` 写入本批次 1 条，`tb_benchmark_result` 写入本批次 10 条；
+  - create/verify 的 MySQL 和 Redis 组合全部成功，错误率均为 0；
+  - Redis Key 和会话数据能够在实验后通过 Explorer 读取。
+- 诊断结论：Explorer 的表格行数使用 `information_schema.tables.table_rows`，InnoDB 小表可能显示估算值 0；判断实验索引是否落库必须使用精确 `COUNT(*)`，不能只看 Explorer 的 `rowCount`。
+- 目的：证明前端实验参数契约、Java 生命周期管理、Python runner、双后端业务 API、raw/summary 结果文件和 MySQL 结果索引已经完成一条真实闭环；正式大规模实验仍需单独确认后执行。
+
 ## 下一步门禁
 
 视觉方案、Vue 壳层和 v2.1 后端基础已确认。完成本次 Git 基线后，下一轮进入真实联调和正式压测；不得绕过本日志直接把旧 `bench_result.csv` 当作 v2.1 正式统计。
