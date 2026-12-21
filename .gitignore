@@ -26,6 +26,7 @@ python-loadtest/bench_manifest.json
 python-loadtest/bench_result.csv
 python-loadtest/runs/
 tools/seed_manifest.json
+runtime/
 *.log
 
 # IDE and operating-system files

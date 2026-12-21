@@ -4,6 +4,8 @@
 
 **Goal:** 在当前 Vue 工作台和旧版 Token 对比工程的基础上，完成一个可现场配置、可真实执行、可解释 Redis/MySQL 能力边界的 TokenBench v2.1 系统，同时保留旧 MySQL 对照、健康诊断、双层结果文件和完整升级日志。
 
+**Implementation note (2026-12-21):** 初始计划曾按较重的 `10,000 请求 × 3 次重复 × 5,000 预热`估算。根据本机资源和用户“能对比即可”的要求，最终可执行默认值收敛为每档 `2,000` 个正式请求、`2` 次重复、每个后端 `1,000` 个预热 Token；并发档位、双后端、业务操作和结果文件契约保持不变。最终批次与实际指标以 `docs/FORMAL_BENCHMARK_REPORT.md` 为准。
+
 **Architecture:** Java Spring Boot 负责真实业务 API、双后端存储路由、健康诊断和实验进程管理；Python 只通过 HTTP 调用 Java，不直连数据库，负责预热、并发压测、原始结果和汇总结果；Vue 负责工作台、实验配置、进度、数据库 Explorer、API Console 和结果可视化。MySQL 与 Redis 在同一个 Java 服务中同时可用，业务请求显式携带 `backend=mysql|redis`，不再通过重启服务切换后端。
 
 **Tech Stack:** Java 21, Spring Boot 3.5.x, Spring JDBC, Spring Data Redis, MySQL 8.0, Redis 7.x, Python 3.10+, aiohttp, matplotlib, Vue 3, Vite, SVG/CSS visualization.
@@ -16,9 +18,9 @@
 - Redis 正式 Key 前缀固定为 `ntb:v2:`，所有 Explorer 查询必须限制在该前缀下。
 - Redis 与 MySQL 的 benchmark 请求使用同一套 Java 业务链路和同一个 HMAC 校验逻辑，唯一受控变量是 `backend`。
 - benchmark 只保留一个正式口径：安全校验链路，即 Token HMAC 校验通过后再查询存储；不在页面增加 `benchmark/secure` 模式切换。
-- 预热 Token 保留，但所有 `phase=warmup` 记录不进入正式汇总；正式统计只使用 `phase=measure`。
+- 预热 Token 保留，但所有 `phase=warmup` 记录不进入正式汇总；正式统计只使用 `phase=formal`。
 - 正式结果文件固定为 `bench_raw.csv`、`bench_summary.csv` 和 `bench_manifest.json`；旧 `bench_result.csv` 保留为 legacy 文件，不继续追加正式结果。
-- 并发档位固定为 `[1, 10, 50, 100, 200, 500]`；默认每档每个操作 10,000 请求、3 次正式重复、5,000 个预热 Token。
+- 并发档位固定为 `[1, 10, 50, 100, 200, 500]`；当前默认每档每个操作 2,000 请求、2 次正式重复、每个后端 1,000 个预热 Token。
 - 同一时间只允许运行一个实验，避免本机 Java、MySQL、Redis、Python 相互抢占资源导致结果不可解释。
 - 前端页面保持 Hermes-inspired 视觉基线：白色网格工作区、黑色小范围重点卡、细边框、少圆角、等宽状态文字；不再引入大面积黑色容器。
 - 所有真实压测结果、接口错误、数据库结构变化和视觉变化都必须追加到 `UPGRADE_CHANGELOG.md`，不能只口头说明。
@@ -518,11 +520,11 @@ def build_raw_row(context: dict, latencies: list[float], errors: int) -> dict: .
 def summarize_measure_rows(rows: list[dict]) -> dict: ...
 ```
 
-空延迟列表必须返回失败状态，不得用 0 伪造成功结果；`summarize_measure_rows` 只接收 `phase=measure` 行。
+空延迟列表必须返回失败状态，不得用 0 伪造成功结果；汇总函数只接收 `phase=formal` 行。
 
 - [ ] **Step 3: 明确预热流程**
 
-每个 backend/operation 开始前先准备 5,000 个 Token；预热请求写入 `bench_raw.csv` 时 `phase=warmup`，正式请求写入 `phase=measure`。`bench_summary.csv` 只统计正式行，并在 manifest 中写 `warmupExcluded=true` 和 `warmupTokenCount=5000`。
+每个 backend/operation 开始前先准备 1,000 个 Token；预热请求写入 `bench_raw.csv` 时 `phase=warmup`，正式请求写入 `phase=formal`。`bench_summary.csv` 只统计正式行，并在 manifest 中写 `excludeWarmup=true` 和 `warmupTokens=1000`。
 
 - [ ] **Step 4: 统一 backend 请求**
 
@@ -530,7 +532,7 @@ Python 每个 HTTP 请求都通过 query/body 传递 `backend=mysql|redis`，不
 
 - [ ] **Step 5: 写入 raw 与 summary**
 
-每一个正式重复写一行 raw；同一 `run_id/backend/operation/concurrency` 的 3 行汇总一行 summary，QPS/P50/P95/P99 使用中位数，error rate 使用最大值，`formal_sample_count=3`。文件使用 UTF-8-SIG，写入采用临时文件 + replace，避免前端读取到半行。
+每一个正式重复写一行 raw；同一 `run_id/backend/operation/concurrency` 的配置重复行汇总一行 summary，QPS/P50/P95/P99 使用中位数，error rate 使用最大值，`formal_sample_count` 等于实际参与汇总的 formal 行数。文件使用 UTF-8-SIG，写入采用临时文件 + replace，避免前端读取到半行。
 
 - [ ] **Step 6: 更新分析脚本**
 
@@ -546,7 +548,7 @@ chart_error_rate.png
 
 - [ ] **Step 7: 编写离线测试**
 
-`python -m unittest discover -s python-loadtest/tests -v` 必须覆盖百分位、空列表失败、预热行过滤、3 次重复中位数、原子写入字段完整性。测试不启动 Java，不需要 Redis/MySQL。
+`python -m unittest discover -s python-loadtest/tests -v` 必须覆盖百分位、空列表失败、预热行过滤、重复批次中位数、原子写入字段完整性。测试不启动 Java，不需要 Redis/MySQL。
 
 ---
 
@@ -631,7 +633,7 @@ export async function apiJson(path, options = {})
 
 - [ ] **Step 2: 实现配置表单**
 
-默认值来自 `bench_config.json` 同步的 `previewData`：并发 `[1,10,50,100,200,500]`、请求数 10,000、重复 3、预热 5,000。前端提交前执行同样的字段校验，并显示“预热不计入正式统计”。
+默认值来自实验设计：并发 `[1,10,50,100,200,500]`、请求数 2,000、重复 2、预热 1,000。前端提交前执行同样的字段校验，并显示“预热不计入正式统计”。
 
 - [ ] **Step 3: 实现实验启动和轮询**
 
@@ -800,7 +802,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/auth/session/verif
 
 - [ ] **Step 4: 运行正式实验**
 
-使用冻结配置 `[1,10,50,100,200,500]`, 每档 10,000 请求、3 次重复、预热 5,000 Token。MySQL 与 Redis 在同一服务进程中按 backend 请求交替执行，记录同机 CPU/内存和异常情况。正式结果目录只保留 manifest 指向的文件，不手工修改 CSV。
+使用当前安全配置 `[1,10,50,100,200,500]`, 每档 2,000 请求、2 次重复、每个后端预热 1,000 Token。MySQL 与 Redis 在同一服务进程中按 backend 请求交替执行，记录同机资源和异常情况。正式结果目录只保留 manifest 指向的文件，不手工修改 CSV。
 
 - [ ] **Step 5: 生成报告图和结论材料**
 

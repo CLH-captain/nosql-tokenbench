@@ -1,0 +1,177 @@
+# TokenBench v2.1 本机演示手册
+
+本手册用于课堂现场从空闲工作区启动项目、检查环境、执行业务演示和启动缩小规模正式实验。命令默认使用本机当前端口：Redis `6379`、Java `8081`、前端 `5175`。
+
+## 1. 演示前准备
+
+确认以下文件存在：
+
+- `D:\Redis\redis-server.exe`
+- `D:\apache-maven\bin\mvn.cmd`
+- `java-server\config\application-local.yml`
+
+本机配置文件必须包含正确的 MySQL 密码。真实配置只保留在本机，不能提交到 Git：
+
+```powershell
+Copy-Item java-server/config/application-local.example.yml `
+  java-server/config/application-local.yml
+```
+
+如果文件已经填好密码，不要再次覆盖它。
+
+## 2. 启动服务
+
+### 2.1 检查端口
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 6379,8081,5175 `
+  -ErrorAction SilentlyContinue |
+  Select-Object LocalAddress,LocalPort,OwningProcess
+```
+
+已有监听时不要重复启动同一个服务。8080 是其他项目端口，本项目不处理它。
+
+### 2.2 启动 Redis
+
+如果 6379 没有监听：
+
+```powershell
+Start-Process -FilePath 'D:\Redis\redis-server.exe' `
+  -WorkingDirectory 'D:\Redis' `
+  -ArgumentList '.\redis.conf' `
+  -WindowStyle Hidden
+```
+
+必须以 `D:\Redis` 作为工作目录并传相对配置路径，避免 Windows/MSYS 对绝对路径进行错误转换。
+
+### 2.3 构建并启动 Java
+
+```powershell
+Set-Location java-server
+D:\apache-maven\bin\mvn.cmd clean package -DskipTests
+java -jar target/token-bench-1.0.0.jar --server.port=8081
+```
+
+Java 启动后保持这个窗口运行。若只想看日志，可以另开 PowerShell 窗口执行检查，不要在该窗口继续输入命令。
+
+### 2.4 启动前端
+
+另开 PowerShell：
+
+```powershell
+Set-Location frontend
+npm install
+npm run dev -- --port 5175
+```
+
+依赖已安装时可以跳过 `npm install`。浏览器打开：
+
+```text
+http://127.0.0.1:5175/
+```
+
+## 3. 启动后检查
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8081/api/health/ready
+Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
+```
+
+如果 ready 不是 `UP`，先进入前端“健康诊断”查看 Java、MySQL、Redis、正式表、结果目录和 runner 的具体错误，不要直接启动压测。
+
+## 4. 推荐演示顺序
+
+### 4.1 总览
+
+打开“总览”页面，说明：
+
+- `LIVE DATA` 代表页面读取了 Java 结果接口；
+- `PREVIEW DATA` 只代表 Java 不可用时的视觉降级，不是正式结果；
+- QPS、P50/P95/P99、错误率和最近实验都来自正式结果文件或数据库索引。
+
+### 4.2 API Console
+
+依次演示：
+
+1. 选择 Redis 创建会话；
+2. 用返回的 Token 执行验证；
+3. 执行撤销，再次验证观察 `valid=false`；
+4. 把 backend 改成 MySQL 重复创建和验证；
+5. 可选演示验证码 TTL 和限流窗口。
+
+这部分适合讲解两种后端的业务接口共用一套 Java 安全链路，差异只发生在存储层。
+
+### 4.3 Database Explorer
+
+说明两列数据：
+
+- MySQL 侧展示 `nosql_token_bench` 的 `tb_` 表、精确行数和列定义；
+- Redis 侧只展示 `ntb:v2:*` 项目 Key 的脱敏结构、类型和 TTL；
+- 表结构和 Redis Key 列表内部有独立滚动区域，不需要一直拖动整页；
+- Explorer 不展示 Token 明文和敏感存储值。
+
+### 4.4 Health
+
+遇到任何问题先看 Health，不先猜配置。页面会把问题拆成 Java、MySQL、Redis、schema、结果目录和 runner 六个检查项。
+
+## 5. 从前端启动实验
+
+在“实验控制台”选择：
+
+- 后端：MySQL + Redis；
+- 操作：创建会话 + 验证会话；
+- 并发：`1, 10, 50, 100, 200, 500`；
+- 每档正式请求：`2,000`；
+- 重复次数：`2`；
+- 预热 Token：`1,000`；
+- 超时：`10,000 ms`；
+- 保留并排除预热：开启。
+
+点击“启动真实实验”后，页面会轮询该 runId 的状态。执行期间不要同时启动第二个实验，也不要在 Redis 或 MySQL 中手工删除项目生成数据。
+
+如果只是先确认课堂机器能跑通，可用更小配置：
+
+- 并发：`1, 10`；
+- 每档请求：`100`；
+- 重复：`1`；
+- 预热：`50`。
+
+小配置只用于链路确认，正式展示差异建议使用默认的缩小规模配置。
+
+## 6. 结果查看与解释
+
+实验成功后：
+
+1. 回到总览查看 QPS 趋势、P50/P95/P99 和错误率；
+2. 到最近实验查看 runId 和状态；
+3. 到 Database Explorer 说明结果索引已经落入 `tb_benchmark_run` / `tb_benchmark_result`；
+4. 使用 [正式压测报告](FORMAL_BENCHMARK_REPORT.md) 中的表格解释本机真实差异；
+5. 强调 Redis 在低并发 `create` 领先，但本机高并发和 `verify` 结果接近，避免把实验结论讲成绝对规律。
+
+## 7. 停止本项目服务
+
+先定位端口对应进程：
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 6379,8081,5175 `
+  -ErrorAction SilentlyContinue |
+  Select-Object LocalPort,OwningProcess
+```
+
+只停止确认属于 TokenBench 的进程：
+
+```powershell
+Stop-Process -Id <Java_PID> -Force
+Stop-Process -Id <Vite_PID> -Force
+Stop-Process -Id <Redis_PID> -Force
+```
+
+不要停止占用 8080 的无关项目。Redis 进程停止前会保留其当前数据文件，课堂演示结束后不需要删除 MySQL 数据库或 Redis 数据。
+
+## 8. 相关文档
+
+- [正式压测报告](FORMAL_BENCHMARK_REPORT.md)
+- [结果数据字典](RESULT_DATA_DICTIONARY.md)
+- [联调与冒烟报告](SMOKE_TEST_REPORT.md)
+- [实验设计](EXPERIMENT_DESIGN.md)
+- [升级日志](../UPGRADE_CHANGELOG.md)

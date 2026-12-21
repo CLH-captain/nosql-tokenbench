@@ -17,7 +17,7 @@
 - `python-loadtest/runner.py` 已支持预热排除、并发执行、P95/P99/错误率/超时数、raw/summary/manifest 三层产物；
 - 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有结果文件时自动显示 `LIVE DATA`，否则降级为明确标注的 `PREVIEW DATA`。
 
-完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
+完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
 
 ## 目录结构
 
@@ -158,7 +158,7 @@ v2.1 约定如下：
 - `bench_manifest.json`：运行参数、机器信息、时间、样本范围和结果文件校验信息；
 - `runs/`：单次实验日志和异常记录。
 
-正式实验参数已经冻结为：并发 `[1, 10, 50, 100, 200, 500]`，每档 10,000 个正式请求，3 次重复，5,000 个 Token 预热；预热只建立缓存和连接，不计入正式统计。实验执行器一次只允许运行一批实验。
+本机演示默认实验参数为：并发 `[1, 10, 50, 100, 200, 500]`，每档 2,000 个正式请求，2 次重复，1,000 个 Token 预热；预热只建立缓存和连接，不计入正式统计。这个规模足以展示两种后端的差异，同时避免一次性制造过大的本机数据量；如需扩大样本，可在前端直接修改参数。实验执行器一次只允许运行一批实验。
 
 正式入口是：
 
@@ -167,7 +167,7 @@ cd java-server
 java -jar target/token-bench-1.0.0.jar --server.port=8081
 ```
 
-前端配置好参数后直接点击“启动真实实验”，不需要手动切换 MySQL/Redis 或编辑配置重启。默认大实验较重，第一次建议用 `5` 请求、`1` 次重复和 `[1,2]` 并发确认环境，再启动正式配置。
+前端配置好参数后直接点击“启动真实实验”，不需要手动切换 MySQL/Redis 或编辑配置重启。当前默认值已经按本机可稳定演示的规模收敛为每档 `2,000` 个正式请求、`2` 次重复和 `1,000` 个预热 Token；如果机器负载偏高，可在前端继续降低请求数或并发档位。
 
 现有 `python-loadtest/bench.py` 和 `bench_result.csv` 是旧版本兼容资产，不作为 v2.1 正式入口。
 

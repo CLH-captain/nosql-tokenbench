@@ -4,15 +4,15 @@
 
 ## 当前状态
 
-- 项目阶段：v2.1 真实业务接口 + 本机实验执行器 + 前端联调完成阶段
-- 生产业务代码：前端工作台、MySQL schema、Java 双后端业务链路、健康诊断、实验生命周期 API 和 Python 双层结果执行器已落地；尚未运行默认规模的正式大实验
+- 项目阶段：v2.1 真实业务接口 + 本机实验执行器 + 前端联调与缩小规模正式压测完成阶段
+- 生产业务代码：前端工作台、MySQL schema、Java 双后端业务链路、健康诊断、实验生命周期 API 和 Python 双层结果执行器已落地；已完成一批可复核的缩小规模正式压测，未运行原计划更重的默认大实验
 - 当前原型：`frontend/design-preview.html`
 - 当前正式页面：`frontend/src/App.vue`、实验控制台、数据库 Explorer、API Console、健康诊断和样式系统
 - 原型数据：`frontend/src/data/previewData.js` 仍作为 Java 未启动时的降级展示；Java 可用且存在结果文件时，Overview 自动读取真实结果并标注 `LIVE DATA`
 - 真实数据库：`nosql_token_bench` 已在本机初始化，20 条演示用户种子已写入
 - Redis：已使用 `D:\Redis\redis.conf` 启动并监听 6379
 - Java：已启动本项目 jar，当前因 8080 被其他项目占用而运行在 8081
-- 真实压测：未启动默认大规模实验；已完成双后端业务 smoke test 和一批可控的小规模 runner smoke test
+- 真实压测：已完成最终缩小规模批次 `run_20261221_163515_3d5b15`；双后端业务 smoke test、结果审计和正式报告已完成
 
 ## 设计决策记录
 
@@ -461,6 +461,69 @@
 - 验证结果：Java `mvn test` 4/4 通过；服务重打包并重启后 `/api/health/ready` 返回 `UP`；`/api/explorer/mysql` 已显示 `tb_benchmark_run=3`、`tb_benchmark_result=20`、`tb_user_account=20` 等精确行数。
 - 目的：让数据库 Explorer 的展示结果可以直接用于现场讲解和数据库部分验收，不再依赖 InnoDB 的估算值。
 
+### CHG-BE-021：修正压测 backend 路由契约并改进 runner HTTP 连接
+
+- 日期：2026-12-21
+- 触发原因：第一次准备较大规模压测时发现，`TokenController` 从 URL query parameter 读取 `backend`，但旧 runner 把 `backend` 放在 JSON body 中。这样虽然结果文件写着 `mysql` 和 `redis`，实际请求可能落到默认 Redis，不能作为对比依据。
+- 诊断证据：修复前 MySQL `tb_login_session` 只有极少量新行，而 Redis `ntb:v2:*` Key 持续增长；两边的存储落点与报告标签不一致。
+- 修改文件：`python-loadtest/runner.py`。
+- 修改内容：
+  - create 请求改为 `/token/create?backend=...&userId=...&device=...`，请求体为空；
+  - verify 请求改为 `/token/verify?backend=...`，请求体只保留 `token`；
+  - 增加线程级 HTTP 连接复用，按线程保存 `HTTPConnection`/`HTTPSConnection`，避免每次请求重新创建 TCP 连接；
+  - 连接异常时主动关闭当前连接并让当前请求计入错误统计，不把异常吞成成功；
+  - 保留原有错误率、超时数和 raw/summary 产物口径。
+- 验证结果：清理失效批次后重新执行，最终 MySQL `tb_login_session=25,000`，Redis `ntb:v2:*` Key 为 `25,020`；raw 中 backend 分布、MySQL 精确行数和 Redis Key 数量一致，证明两个 backend 实际分流。
+- 影响边界：只修正压测客户端与 Java Controller 的接口契约，不改变 Token 安全校验顺序和业务 API 设计。
+
+### CHG-BE-022：验证并回退 Redis pipeline 尝试，记录本机持久化干扰
+
+- 日期：2026-12-21
+- 尝试目的：希望把 Redis 会话保存过程中的 SET、ZADD、EXPIRE 合并为 pipeline，降低高并发 create 的命令往返开销。
+- 实验结果：在当前 Spring Data Redis 和 Windows 本机条件下，`executePipelined` 的连接行为在高并发时产生大量 `RedisConnectionFailureException`，底层出现 `BindException: Address already in use`。该实现不能作为稳定正式方案。
+- 回退决定：已恢复 `RedisTokenStore` 原本的共享 `StringRedisTemplate` 路径，继续使用现有 SET、ZADD 和 EXPIRE 逻辑；失败 pipeline 代码没有进入最终正式批次，也没有把失败结果写入报告。
+- 额外观察：Redis 自动 RDB 快照在本机大批量写入期间会和压测产生磁盘竞争。正式批次开始前仅通过运行时 `CONFIG SET` 暂时关闭快照，结束后恢复为 `3600 1 300 100 60 10000`；没有修改项目默认 Redis 配置。
+- 目的：优先保证结果可复现和服务稳定，避免为了追求单项性能而引入新的连接风暴或改变持久化语义。
+
+### CHG-TEST-023：完成缩小规模正式双后端压测
+
+- 日期：2026-12-21
+- 用户约束：用户明确要求如果数据量太大可以缩小，只要能清楚对比 MySQL 和 Redis 的差异。本次因此采用能在本机稳定完成且能覆盖并发拐点的规模。
+- 正式配置：
+  - backend：`mysql,redis`；
+  - operation：`create,verify`；
+  - concurrency：`[1,10,50,100,200,500]`；
+  - 每档正式请求：`2,000`；
+  - repetitions：`2`；
+  - warmupTokens：`1,000`/后端；
+  - `excludeWarmup=true`；
+  - 客户端超时：`10,000 ms`。
+- 批次：`run_20261221_163515_3d5b15`，状态 `succeeded`，退出码 `0`。
+- 结果文件：`bench_raw.csv` 共 `50` 行，其中 `48` formal + `2` warmup；`bench_summary.csv` 共 `24` 行；manifest 的 `errors=[]`。
+- 结果索引：当前批次 `tb_benchmark_run=1`，`tb_benchmark_result=50`；MySQL `tb_login_session=25,000`；Redis `ntb:v2:*` Key `25,020`。
+- 质量结果：所有正式组合错误率 `0`，超时数 `0`；没有删除或挑选单条异常记录来美化结果。
+- 对比结论：
+  - create 在并发 1 和 10 时 Redis QPS 分别为 MySQL 的 `1.652` 倍和 `1.301` 倍；
+  - create 在 50 至 500 并发时本机 MySQL QPS 略高，Redis/MySQL 比值为 `0.899` 至 `0.926`；
+  - verify 在并发 1 时 Redis 略高，10 至 500 并发两者接近且本机 MySQL QPS 略高；
+  - 结果说明当前比较可以展示 Redis 的低并发 KV 优势，也诚实保留同机 Java 链路下优势不稳定的边界。
+- 详细数值见：`docs/FORMAL_BENCHMARK_REPORT.md`；字段口径见：`docs/RESULT_DATA_DICTIONARY.md`。
+
+### CHG-DOC-024：补齐结果审计、冒烟报告和本机演示手册
+
+- 日期：2026-12-21
+- 新增文件：
+  - `docs/FORMAL_BENCHMARK_REPORT.md`：记录最终 runId、环境、参数、raw/summary 审计、24 组正式指标、QPS 比值和解读边界；
+  - `docs/RESULT_DATA_DICTIONARY.md`：定义 raw、summary、manifest、MySQL 结果索引字段以及 warmup 排除规则；
+  - `docs/SMOKE_TEST_REPORT.md`：记录健康检查、双后端业务验证、路由问题发现与最终交叉核对；
+  - `docs/DEMO_RUNBOOK.md`：记录 Redis、Java、前端启动、健康检查、前端演示、正式实验和安全停止流程。
+- 修改文件：`README.md`、`docs/EXPERIMENT_DESIGN.md`。
+- 具体变化：
+  - README 增加四份报告链接，并把默认实验说明改为当前缩小规模参数；
+  - 实验设计把 summary 的重复次数改为按实际配置汇总，不再把三次重复写死；
+  - 结果文件、后端路由、预热排除、精确行数和本机限制都有单独可引用的文字说明。
+- 目的：让另一位开发者能够理解本轮具体改动、复现实验并解释结果，而不是只看到一组没有上下文的 QPS 数字。
+
 ## 下一步门禁
 
-视觉方案、Vue 壳层和 v2.1 后端基础已确认。完成本次 Git 基线后，下一轮进入真实联调和正式压测；不得绕过本日志直接把旧 `bench_result.csv` 当作 v2.1 正式统计。
+视觉方案、Vue 壳层、v2.1 后端基础、真实联调和缩小规模正式压测已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

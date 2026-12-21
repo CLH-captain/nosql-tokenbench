@@ -10,21 +10,22 @@ from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import json
 import math
 import os
 import platform
 import random
+import threading
 import statistics
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode, urlsplit
 
 
 RAW_FIELDS = [
@@ -38,6 +39,9 @@ SUMMARY_FIELDS = [
     "qps_max", "avg_ms_median", "p50_ms_median", "p95_ms_median", "p99_ms_median",
     "error_rate_max", "formal_sample_count", "success",
 ]
+
+
+_THREAD_HTTP = threading.local()
 
 
 def now_iso() -> str:
@@ -68,25 +72,55 @@ def update_status(path: Path, run_id: str, state: str, backend: str, progress: i
     write_json(path, payload)
 
 
+def _connection_for(url: str, timeout_ms: int) -> tuple[http.client.HTTPConnection, str]:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"不支持的 baseUrl：{url}")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    key = f"{parsed.scheme}://{parsed.hostname}:{port}"
+    state = getattr(_THREAD_HTTP, "state", None)
+    if state is None or state[0] != key:
+        if state is not None:
+            state[1].close()
+        connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        connection = connection_type(parsed.hostname, port, timeout=timeout_ms / 1000)
+        _THREAD_HTTP.state = (key, connection)
+    else:
+        connection = state[1]
+        connection.timeout = timeout_ms / 1000
+    target = parsed.path or "/"
+    if parsed.query:
+        target += "?" + parsed.query
+    return connection, target
+
+
 def post_json(url: str, payload: dict[str, Any], timeout_ms: int) -> tuple[bool, dict[str, Any], float, bool]:
     body = json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     started = time.perf_counter()
+    connection = None
     try:
-        with opener.open(request, timeout=timeout_ms / 1000) as response:
-            data = json.loads(response.read().decode("utf-8"))
-            return 200 <= response.status < 300, data, (time.perf_counter() - started) * 1000, False
-    except urllib.error.HTTPError as error:
+        connection, target = _connection_for(url, timeout_ms)
+        connection.request(
+            "POST", target, body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "Connection": "keep-alive",
+            })
+        response = connection.getresponse()
+        raw = response.read()
         try:
-            data = json.loads(error.read().decode("utf-8"))
-        except Exception:
-            data = {"error": str(error)}
-        return False, data, (time.perf_counter() - started) * 1000, False
+            data = json.loads(raw.decode("utf-8")) if raw else {}
+        except (UnicodeDecodeError, ValueError):
+            data = {"raw": raw.decode("utf-8", errors="replace")}
+        return 200 <= response.status < 300, data, (time.perf_counter() - started) * 1000, False
     except TimeoutError:
+        if connection is not None:
+            connection.close()
         return False, {}, (time.perf_counter() - started) * 1000, True
-    except (urllib.error.URLError, OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
+        if connection is not None:
+            connection.close()
         return False, {}, (time.perf_counter() - started) * 1000, False
 
 
@@ -113,15 +147,17 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
 
     def one() -> tuple[bool, dict[str, Any], float, bool]:
         if operation == "create":
-            payload = {
+            url = base_url + "/token/create?" + urlencode({
                 "backend": backend,
                 "userId": random.randint(10001, 10020),
                 "device": "bench-runner",
-            }
+            })
+            payload = {}
         else:
             token = random.choice(token_pool) if token_pool else ""
-            payload = {"backend": backend, "token": token}
-        return post_json(base_url + "/token/" + operation, payload, timeout_ms)
+            url = base_url + "/token/verify?" + urlencode({"backend": backend})
+            payload = {"token": token}
+        return post_json(url, payload, timeout_ms)
 
     # 分批提交 future，避免 500 并发 × 大请求数一次性占满内存。
     batch_size = max(safe_concurrency * 4, 64)

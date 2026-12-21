@@ -182,9 +182,9 @@ public class ExperimentService {
         config.put("operations", operations);
         config.put("backends", backends);
         config.put("concurrency", concurrency);
-        config.put("requestsPerLevel", boundedInt(input.get("requestsPerLevel"), 10_000, 1, 2_000_000));
-        config.put("repetitions", boundedInt(input.get("repetitions"), 3, 1, 20));
-        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 5_000, 0, 100_000));
+        config.put("requestsPerLevel", boundedInt(input.get("requestsPerLevel"), 2_000, 1, 2_000_000));
+        config.put("repetitions", boundedInt(input.get("repetitions"), 2, 1, 20));
+        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 1_000, 0, 100_000));
         config.put("excludeWarmup", Boolean.parseBoolean(String.valueOf(input.getOrDefault("excludeWarmup", true))));
         config.put("timeoutMs", boundedInt(input.get("timeoutMs"), 10_000, 100, 120_000));
         return config;
