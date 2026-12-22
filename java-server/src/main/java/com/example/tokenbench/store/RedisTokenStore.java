@@ -55,6 +55,37 @@ public class RedisTokenStore implements TokenStore {
     }
 
     @Override
+    public boolean renew(SessionRecord session, long newExpiresAt, long lastSeenAt) {
+        long ttlMs = newExpiresAt - System.currentTimeMillis();
+        if (ttlMs <= 0) {
+            return false;
+        }
+        SessionRecord updatedSession = new SessionRecord(
+                session.sessionId(),
+                session.tokenHash(),
+                session.userId(),
+                session.device(),
+                session.issuedAt(),
+                newExpiresAt,
+                lastSeenAt,
+                false);
+        String key = sessionKey(session.tokenHash());
+        try {
+            String json = objectMapper.writeValueAsString(updatedSession);
+            Boolean updated = redis.opsForValue().setIfPresent(key, json, Duration.ofMillis(ttlMs));
+            if (!Boolean.TRUE.equals(updated)) {
+                return false;
+            }
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Redis 会话续期序列化失败", ex);
+        }
+        String userSessionsKey = userSessionsKey(session.userId());
+        redis.opsForZSet().add(userSessionsKey, session.sessionId(), newExpiresAt);
+        redis.expire(userSessionsKey, Duration.ofMillis(ttlMs));
+        return true;
+    }
+
+    @Override
     public void revoke(String tokenHash) {
         Optional<SessionRecord> existing = findByTokenHash(tokenHash);
         existing.ifPresent(session -> redis.opsForZSet().remove(userSessionsKey(session.userId()), session.sessionId()));

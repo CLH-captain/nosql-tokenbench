@@ -37,7 +37,7 @@ public class MysqlTokenStore implements TokenStore {
     @Override
     public Optional<SessionRecord> findByTokenHash(String tokenHash) {
         List<SessionRecord> rows = jdbc.query(
-                "SELECT session_id, token_hash, user_id, device, issued_at, expires_at, revoked_at " +
+                "SELECT session_id, token_hash, user_id, device, issued_at, expires_at, revoked_at, last_seen_at " +
                         "FROM tb_login_session WHERE token_hash = ? LIMIT 1",
                 (rs, rowNum) -> new SessionRecord(
                         rs.getString("session_id"),
@@ -46,10 +46,23 @@ public class MysqlTokenStore implements TokenStore {
                         rs.getString("device"),
                         rs.getTimestamp("issued_at").getTime(),
                         rs.getTimestamp("expires_at").getTime(),
+                        rs.getTimestamp("last_seen_at") == null ? null : rs.getTimestamp("last_seen_at").getTime(),
                         rs.getTimestamp("revoked_at") != null
                 ),
                 tokenHash);
         return rows.stream().findFirst();
+    }
+
+    @Override
+    public boolean renew(SessionRecord session, long newExpiresAt, long lastSeenAt) {
+        int updated = jdbc.update(
+                "UPDATE tb_login_session SET expires_at = ?, last_seen_at = ? " +
+                        "WHERE token_hash = ? AND revoked_at IS NULL " +
+                        "AND expires_at > CURRENT_TIMESTAMP(3)",
+                new Timestamp(newExpiresAt),
+                new Timestamp(lastSeenAt),
+                session.tokenHash());
+        return updated == 1;
     }
 
     @Override
