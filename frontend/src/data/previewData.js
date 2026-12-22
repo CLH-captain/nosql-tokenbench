@@ -8,13 +8,13 @@ export const navItems = [
 
 export const overviewPreview = {
   title: '登录认证性能实验台',
-  lead: '同一场实验拆解登录认证的关键阶段 让 Redis 和 MySQL 在真实业务动作中分别接受比较',
+  lead: '以统一认证入口比较 Redis 与 MySQL 在 Token 验证、登录限流和验证码校验阶段的吞吐与尾延迟表现',
   batchId: '等待新的正式实验',
   sampleText: '待生成阶段汇总',
   statusText: '待执行',
   dataMode: 'READY',
-  heroTitle: '准备一场登录认证阶段实验',
-  heroCopy: '正式结果将只使用 Token 验证 登录限流和验证码校验三个阶段 不再使用旧的 create 基线',
+  heroTitle: '登录认证性能实验台',
+  heroCopy: '正式结果基于统一请求口径比较内存型 KV 存储与关系型持久化存储',
   metrics: {
     hasData: false,
     focusOperation: 'rate_limit',
@@ -41,7 +41,7 @@ export const pageConfigs = {
   lab: {
     eyebrow: 'Experiment Lab / Configure',
     title: '配置一场对比实验',
-    lead: '把变量写清楚 再让系统替你执行两套后端 后续会将每个阶段的日志写入实验批次',
+    lead: '固定请求参数与统计口径后 由同一套业务接口执行两种存储后端的阶段性对照测量',
     cards: [
       { label: '实验模式', value: 'MySQL vs Redis', detail: '对照实验 · 统一数据集' },
       { label: '测试阶段', value: 'Token / 限流 / 验证码', detail: '同一场登录认证实验' },
@@ -52,7 +52,7 @@ export const pageConfigs = {
   explorer: {
     eyebrow: 'Database Explorer / Redis + MySQL',
     title: '数据结构 不藏在代码里',
-    lead: '用一页说明 Token 会话索引 验证码和持久化审计分别落在哪里 当前已接入真实查询',
+    lead: '展示会话索引 验证码 限流状态与持久化审计在两种存储后端中的结构映射 当前已接入真实查询',
     cards: [
       { label: 'Redis Key 前缀', value: 'ntb:v2:', detail: 'String · Sorted Set · TTL' },
       { label: 'MySQL 数据库', value: 'nosql_token_bench', detail: '业务表与 benchmark 表' },
@@ -63,7 +63,7 @@ export const pageConfigs = {
   console: {
     eyebrow: 'API Console / Live interaction',
     title: '把接口调用变成现场演示',
-    lead: '每个操作都对应一个真实业务动作 旁边直接显示它对 Redis 或 MySQL 产生了什么影响',
+    lead: '通过真实业务 API 观察会话 验证码与限流操作对 Redis 或 MySQL 数据状态的影响',
     cards: [
       { label: '当前操作', value: '验签 / 限流 / 验码', detail: '真实业务请求构造器' },
       { label: '请求后端', value: 'Redis / MySQL 可选', detail: '统一业务接口' },
@@ -74,7 +74,7 @@ export const pageConfigs = {
   health: {
     eyebrow: 'Health / Local workstation',
     title: '先确认环境 再开始实验',
-    lead: '健康诊断把哪里出问题了变成一眼能定位的状态 让现场演示不再停在连接失败',
+    lead: '从 Java 服务 数据库连接 数据结构 结果目录与 runner 状态定位本机实验环境',
     cards: [
       { label: 'Java service', value: 'UP · 实时检查', detail: 'Spring Boot · /api/health/ready' },
       { label: 'Redis', value: 'UP · PING', detail: 'localhost:6379 · Key/TTL 检查' },

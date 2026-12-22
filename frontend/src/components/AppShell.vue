@@ -62,7 +62,7 @@ defineEmits(['navigate', 'show-activity'])
             <span class="tb-feed"><i></i> FEED ACTIVE</span>
             <span>{{ clock }}</span>
           </div>
-          <span class="tb-preview-pill"><i class="tb-dot"></i> {{ live ? 'LIVE FEED' : 'UI PREVIEW' }}</span>
+          <span class="tb-preview-pill" :class="live ? 'active' : 'idle'"><i class="tb-dot"></i> {{ live ? 'LIVE RESULT' : 'UI PREVIEW' }}</span>
           <button class="tb-quiet-button" type="button" @click="$emit('show-activity')">
             操作日志 ↗
           </button>

@@ -50,12 +50,28 @@ def now_iso() -> str:
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False,
-                                     dir=path.parent, suffix=".tmp") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        temp = Path(handle.name)
-    temp.replace(path)
+    # Windows 下 Java 会定时读取 status.json，读取句柄释放和原子替换可能有很短的竞争窗口
+    # 重试替换，避免一次 WinError 5 把整场实验误判为失败
+    for attempt in range(12):
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False,
+                                             dir=path.parent, suffix=".tmp") as handle:
+                json.dump(value, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+                temp = Path(handle.name)
+            temp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 11:
+                raise
+            time.sleep(0.08 * (attempt + 1))
+        finally:
+            if temp is not None and temp.exists():
+                try:
+                    temp.unlink()
+                except OSError:
+                    pass
 
 
 def update_status(path: Path, run_id: str, state: str, backend: str, progress: int,

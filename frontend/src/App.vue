@@ -75,10 +75,10 @@ function applyLiveResults(result) {
     ...overviewPreview,
     live: true,
     title: '登录认证性能实验台',
-    lead: '数字来自本机真实实验结果；原始记录与正式汇总分层保留，可从实验控制台继续复现',
+    lead: '以统一认证入口比较 Redis 与 MySQL 在 Token 验证、登录限流和验证码校验阶段的吞吐与尾延迟',
     dataMode: 'LIVE DATA',
-    heroTitle: `${redisAhead ? 'Redis' : 'MySQL'} 在${stageLabel(focusOperation)}阶段更快`,
-    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，聚焦并发 ${focusConcurrency} 的实际结果，登录认证阶段使用同一套业务规则比较两种后端`,
+    heroTitle: '登录认证性能实验台',
+    heroCopy: `当前聚焦${stageLabel(focusOperation)}，基于并发 ${focusConcurrency} 的正式汇总比较两种存储后端`,
     sampleText: `${rows.length} 条阶段汇总`,
     statusText: '已接入',
     batchId: rows[0]?.run_id || 'latest',
@@ -86,6 +86,10 @@ function applyLiveResults(result) {
       id: rows[0]?.run_id || 'latest',
       name: '登录认证阶段 · Redis vs MySQL',
       meta: `${new Set(rows.map(row => row.operation)).size} 个阶段 · ${new Set(rows.map(row => row.concurrency)).size} 档并发 · ${rows.length} 条汇总`,
+      stages: 'Token 验证 · 登录限流 · 验证码校验',
+      concurrency: '10 · 50 · 100 · 200 · 400 · 600',
+      requests: '144,000 次',
+      repetitions: '2 次 · median',
       status: '完成'
     }]
   }

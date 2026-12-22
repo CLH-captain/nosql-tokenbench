@@ -30,7 +30,7 @@ function checkRate() { run('/auth/rate-limit/check', { backend: backend.value, s
 
 <template>
   <section class="tb-view tb-real-page">
-    <div class="tb-page-head"><div><div class="tb-eyebrow">API Console / Live interaction</div><h1>把接口调用变成现场演示</h1><p class="tb-lead">每个动作都走真实业务 API 并把后端标签 TTL 和响应耗时直接放在同一块工作台里</p></div><span class="tb-live-badge"><i></i>LIVE API</span></div>
+    <div class="tb-page-head"><div><div class="tb-eyebrow">API Console / Live interaction</div><h1>把接口调用变成现场演示</h1><p class="tb-lead">通过真实业务 API 观察会话 验证码与限流操作在两种后端中的状态变化</p></div><span class="tb-live-badge"><i></i>LIVE API</span></div>
     <div class="tb-console-layout">
       <section class="tb-panel tb-console-form"><div class="tb-panel-head"><div><h2>Session playground</h2><div class="tb-panel-sub">会话、验证码和固定窗口限流</div></div></div>
         <div class="tb-form-grid"><label>后端<select v-model="backend"><option value="redis">Redis</option><option value="mysql">MySQL</option></select></label><label>用户 ID<input v-model.number="userId" type="number" /></label><label>设备<input v-model="device" /></label><label>验证码场景<input v-model="scene" /></label></div>

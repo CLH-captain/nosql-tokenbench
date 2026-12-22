@@ -673,6 +673,75 @@
 - 更新 `README.md`：统一入口、默认参数、正式阶段和结果解释不再引用旧 create 正式基线。
 - 已验证：`npm run build` 通过；`python -m py_compile runner.py` 通过；Java `mvn test` 4/4 通过；`/api/health/ready` 返回 `UP`；`/api/bench/results` 返回 36 条正式 summary；前端 `http://127.0.0.1:5175/` 返回 HTTP 200。
 
+### CHG-UI-030：完成界面信息架构、图表可解释性与实验稳定性收口
+
+- 日期：2026-12-22
+- 来源：用户现场查看页面后提出 7 类具体问题：Overview 重复标题、最近实验错位、吞吐图缺少坐标说明、实验控制台失败、Redis Key 列表缺少分块、健康诊断卡片不等宽、`LIVE FEED` 红色状态语义不清；同时要求本轮完成后主动检查系统并写清额外优化。
+- 本轮性质：正式前端和实验执行器收口，不改变课程大作业已经确定的三阶段业务模型、数据库名称、Redis 前缀和正式统计口径。
+
+#### 1. Overview 信息架构调整
+
+- 修改文件：`frontend/src/components/OverviewPage.vue`、`frontend/src/App.vue`、`frontend/src/data/previewData.js`、`frontend/src/style.css`。
+- 删除 Hero 内部重复的动态胜负大标题，不再同时展示“登录认证性能实验台”和“Redis 在登录限流阶段更快”两套主标题。
+- 主标题统一为“登录认证性能实验台”；Hero 内部改为“当前聚焦阶段 + 并发档位 + 统一认证链路说明”，动态胜负只保留在倍率卡和指标卡中，避免标题层级互相争夺。
+- 将原来的“吞吐图 + 最近实验”双栏关系调整为纵向层次：
+  1. 最近实验独占一行；
+  2. 认证阶段吞吐趋势独占下一行；
+  3. 认证阶段性能分解继续位于其后。
+- 最近实验增加 `RUN ID`、阶段集合、并发档位、正式请求数、重复次数和统计口径字段，并把 ID、实验描述、事实字段和状态拆成独立网格列，修正原截图中的文字交叠和右侧状态错位。
+- 右侧 Run Plan 改为灰绿色数据卡，新增实验说明、并发档位、单档请求数、正式重复、预热策略和结果产物说明，避免大面积留白只显示几行字段。
+
+#### 2. 图表补全坐标、单位和解释口径
+
+- 修改文件：`frontend/src/components/ThroughputChart.vue`、`frontend/src/components/ComparisonCharts.vue`、`frontend/src/style.css`。
+- `认证阶段吞吐趋势` 增加真实共享 y 轴刻度、x 轴并发 worker 标签、QPS 单位、成功请求/秒解释以及 `formal 样本中位数` 统计口径。
+- `P99 尾延迟趋势` 增加独立 y 轴刻度和 `ms` 单位，曲线使用 Redis/MySQL 共享尺度；补充“数值越低越优”和 formal median 说明。
+- `吞吐倍率` 增加 `0×`、`1.00× 同速基准` 和最大倍率刻度，明确横向长度含义，避免只看到一排红条却不知道比较基准。
+- `认证业务场景对比` 增加纵轴、横轴和成功请求/秒说明，明确柱高是按本组最大观测值归一化，防止不同业务阶段的柱高被误读为原始 QPS 等比例。
+- 将“把登录认证拆成可解释的阶段”等偏口语表达改为“认证阶段性能分解”“在统一请求口径下比较……吞吐及 P99 尾延迟”等更适合课程报告和答辩的表述；同时收紧 Lab、Explorer、API Console、Health 的说明文案。
+
+#### 3. 修复实验失败的 Windows 文件竞争
+
+- 修改文件：`python-loadtest/runner.py`。
+- 失败现象：`run_20261222_131941_bf2416` 在 Java 轮询状态文件时出现 `WinError 5 拒绝访问`，失败点是 Python 临时 JSON 文件替换为 `*.status.json` 的瞬间竞争。
+- 修复方式：`write_json()` 在写完临时文件后执行目标替换；捕获 `PermissionError` 后最多重试 12 次，每次按 `0.08s × (attempt + 1)` 退避；无论成功或失败都清理临时文件。
+- 设计边界：没有关闭 Java 轮询，也没有放弃原子写入；仍然保证状态文件不会被半截 JSON 读取，只对 Windows 文件句柄释放的短暂竞争做可控重试。
+- 真实回归：通过 `POST /api/experiments` 启动小规模批次 `run_20261222_134137_7fd23f`，配置为 MySQL + Redis、`rate_limit`、并发 10、每后端 30 次正式请求、1 次重复、4 个预热 Token。最终 `status=succeeded`、`exitCode=0`、4 条 raw 行、2 条 summary 行，没有再次出现 `WinError 5`。
+- 回归后的 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json` 已恢复为正式批次的 36 条 summary 结果，避免小规模验证数据替换总览展示；MySQL 中保留该回归批次的实验索引和审计记录，作为本轮稳定性验证的可追溯记录。
+
+#### 4. Explorer、Health 和顶部状态语义优化
+
+- 修改文件：`frontend/src/components/ExplorerPage.vue`、`frontend/src/components/HealthPage.vue`、`frontend/src/components/AppShell.vue`、`frontend/src/style.css`。
+- Redis Key 从连续裸行改为和 MySQL 表结构一致的独立卡片：每个 Key 单独显示 `KEY` 标识、截断后的 Key 名、TTL、业务类别、Redis 类型和 TTL 是否启用；保留内部滚动条，避免页面无限向下拉伸。
+- 健康诊断六个组件统一使用 `repeat(3, minmax(0, 1fr))` 和等高网格；移除底部“工作目录 / 结果文件”两行；`resultDirectory` 和 `runner` 卡片不再展示绝对路径，改为“结果目录可写”和“runner.py 可执行”等语义状态。
+- `LIVE FEED` 之前使用 Redis 珊瑚红作为装饰色，红点本身不代表错误，但容易被理解为告警。本轮改为 `LIVE RESULT`，真实数据状态使用绿色活动点；离线/预览状态使用灰色点和 `UI PREVIEW`，错误状态继续由明确的 `danger` 状态样式表达。
+
+#### 5. API Console 与消息中心现场核验
+
+- 在当前本机页面真实执行 Redis “创建会话”：返回 `200 / JSON`、backend=`redis`、TTL=`7200s`，会话 Token 自动回填。
+- 继续执行“验签后查询”：返回 `valid=true`、用户 ID=`10001`、`lookupMs=0.97ms`，说明 API Console 的左侧业务动作和右侧响应卡片状态联动正确。
+- 打开顶部“操作日志”后，右侧抽屉正确显示最近操作、日期控件和按时间倒序的消息列表；当前可见“创建会话”“验签后查询”“启动对比实验”“完成对比实验”等记录，没有把模块切换记录成噪声。
+- 该现场验证会在 `tb_login_audit` 和 Redis 中留下真实演示会话及操作记录，符合系统“真实 API 演示 + 操作审计”的设计，不伪造响应文本。
+
+#### 6. 主动自查发现并修正的额外问题
+
+- 视觉检查中发现 P99 图表的数据路径已经存在，但 `.tb-mini-line-chart` 在 flex 容器中没有 `flex: 1`，实际 SVG 宽度被压成约 `1.33px`，因此曲线肉眼不可见。增加 `min-width: 0; flex: 1 1 auto` 后，实际 SVG 宽度恢复为约 `467.7px`，Redis/MySQL 两条尾延迟曲线均可见。
+- 该问题不属于用户截图中直接指出的文案或颜色问题，但会直接影响图表可信度，因此作为本轮自查项一并修复并记录。
+
+#### 7. 验证清单
+
+- `npm.cmd run build`：通过，Vite 21 个模块转换成功。
+- `git diff --check`：通过，无空白错误。
+- `GET http://127.0.0.1:8081/api/health/ready`：HTTP 200，状态 `UP`。
+- `GET http://127.0.0.1:5175/`：HTTP 200。
+- `GET /api/bench/results`：恢复后仍为 `source=summary`、36 条正式汇总。
+- 浏览器视觉检查：Overview、Experiment Lab、Database Explorer、API Console、Health 五个页面均已检查；吞吐趋势、P99 曲线、倍率图、场景柱状图、Run Plan、Redis Key 卡片、等宽健康卡片和消息中心抽屉均已确认可见。
+
+#### 8. 未修改范围
+
+- 未改变 `nosql_token_bench` 数据库名称、`tb_` 表前缀、`ntb:v2:` Redis Key 前缀、三阶段正式实验定义和 `formal / median` 统计规则。
+- 未删除用户已有实验文件、MySQL 业务数据或 Redis 正式 Key；本轮只删除了由本次回归临时创建的备份目录。
+
 ## 下一步门禁
 
 视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测、项目操作日志和多维结果展示已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

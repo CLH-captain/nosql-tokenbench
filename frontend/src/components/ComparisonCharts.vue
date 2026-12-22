@@ -50,6 +50,11 @@ const p99Domain = computed(() => {
   return { min: 0, max: max * 1.08 }
 })
 
+const p99Ticks = computed(() => [1, .75, .5, .25, 0].map(ratio => ({
+  label: `${format(p99Domain.value.max * ratio, 1)} ms`,
+  position: (1 - ratio) * 100
+})))
+
 function pathFor(values) {
   const range = Math.max(p99Domain.value.max - p99Domain.value.min, 1)
   return values.map((value, index) => {
@@ -118,8 +123,8 @@ function operationLabel(operation) {
     <div class="tb-insight-head">
       <div>
         <div class="tb-eyebrow">Authentication Stages / Metrics</div>
-        <h2>把登录认证拆成可解释的阶段</h2>
-        <p>同一场正式实验分别观察 Token 验证 限流和验证码的吞吐与尾延迟</p>
+        <h2>认证阶段性能分解</h2>
+        <p>在统一请求口径下比较 Token 验证、登录限流与验证码校验的吞吐及 P99 尾延迟</p>
       </div>
       <div class="tb-insight-controls">
         <label>业务操作
@@ -138,25 +143,29 @@ function operationLabel(operation) {
     <div v-if="operations.length" class="tb-insight-grid">
       <article class="tb-panel tb-insight-card">
         <div class="tb-panel-head">
-          <div><h3>P99 尾延迟趋势</h3><div class="tb-panel-sub">越低越好 · {{ operationLabel(selectedOperation) }}</div></div>
+          <div><h3>P99 尾延迟趋势</h3><div class="tb-panel-sub">P99 尾延迟（ms）· 数值越低越优 · {{ operationLabel(selectedOperation) }}</div></div>
           <span class="tb-source-chip">{{ sourceLabel }}</span>
         </div>
-        <div class="tb-mini-line-chart">
-          <div class="tb-mini-grid"></div>
-          <svg viewBox="0 0 390 160" preserveAspectRatio="none" aria-hidden="true">
-            <path class="tb-redis-line" :d="redisP99Path"></path>
-            <path class="tb-mysql-line" :d="mysqlP99Path"></path>
-            <circle class="tb-redis-point" :cx="redisP99End.x" :cy="redisP99End.y" r="4"></circle>
-            <circle class="tb-mysql-point" :cx="mysqlP99End.x" :cy="mysqlP99End.y" r="4"></circle>
-          </svg>
-          <div class="tb-chart-labels"><span v-for="level in levels" :key="level">{{ level }}</span></div>
+        <div class="tb-mini-chart-with-axis">
+          <div class="tb-mini-y-axis" aria-hidden="true"><span v-for="tick in p99Ticks" :key="tick.label" :style="{ top: `${tick.position}%` }">{{ tick.label }}</span></div>
+          <div class="tb-mini-line-chart">
+            <div class="tb-mini-grid"><span v-for="tick in p99Ticks" :key="`mini-grid-${tick.label}`" :style="{ top: `${tick.position}%` }"></span></div>
+            <svg viewBox="0 0 390 160" preserveAspectRatio="none" aria-label="Redis 与 MySQL P99 尾延迟随并发变化的折线">
+              <path class="tb-redis-line" :d="redisP99Path"></path>
+              <path class="tb-mysql-line" :d="mysqlP99Path"></path>
+              <circle class="tb-redis-point" :cx="redisP99End.x" :cy="redisP99End.y" r="4"></circle>
+              <circle class="tb-mysql-point" :cx="mysqlP99End.x" :cy="mysqlP99End.y" r="4"></circle>
+            </svg>
+            <div class="tb-chart-labels"><span v-for="level in levels" :key="level">{{ level }}</span></div>
+          </div>
         </div>
+        <div class="tb-chart-axis-note"><span>纵轴：P99 尾延迟（ms）</span><span>横轴：并发 worker 数</span><span>统计口径：formal 样本中位数</span></div>
         <div class="tb-insight-values"><span><i class="tb-redis-dot"></i>Redis {{ format(metric(selectedOperation, 'redis', selectedLevel, 'p99_ms_median') || metric(selectedOperation, 'redis', selectedLevel, 'p99_ms'), 2) }} ms</span><span><i class="tb-mysql-dot"></i>MySQL {{ format(metric(selectedOperation, 'mysql', selectedLevel, 'p99_ms_median') || metric(selectedOperation, 'mysql', selectedLevel, 'p99_ms'), 2) }} ms</span></div>
       </article>
 
       <article class="tb-panel tb-insight-card">
         <div class="tb-panel-head">
-          <div><h3>QPS 倍率</h3><div class="tb-panel-sub">Redis / MySQL · 1.00 是同速线</div></div>
+          <div><h3>吞吐倍率</h3><div class="tb-panel-sub">Redis / MySQL · 1.00× 表示两者同速</div></div>
           <span class="tb-source-chip">{{ selectedOperation.toUpperCase() }}</span>
         </div>
         <div class="tb-ratio-list">
@@ -166,12 +175,13 @@ function operationLabel(operation) {
             <strong :class="item.ratio >= 1 ? 'tb-ratio-redis' : 'tb-ratio-mysql'">{{ item.ratio ? item.ratio.toFixed(2) : '—' }}×</strong>
           </div>
         </div>
-        <div class="tb-insight-note">倍率大于 1 表示 Redis 更高 小于 1 表示 MySQL 更高</div>
+        <div class="tb-ratio-axis"><span>0×</span><span>1.00× 同速基准</span><span>{{ ratioMax.toFixed(1) }}×</span></div>
+        <div class="tb-insight-note">纵轴为并发 worker 数，横向长度表示 Redis 相对于 MySQL 的 QPS 倍率；大于 1 表示 Redis 吞吐更高</div>
       </article>
 
       <article class="tb-panel tb-insight-card">
         <div class="tb-panel-head">
-          <div><h3>业务场景对比</h3><div class="tb-panel-sub">并发 {{ selectedLevel }} · QPS</div></div>
+          <div><h3>认证业务场景对比</h3><div class="tb-panel-sub">并发 {{ selectedLevel }} · 吞吐量 QPS · 相同请求口径</div></div>
           <span class="tb-source-chip">SCENARIO</span>
         </div>
         <div class="tb-scene-bars">
@@ -183,6 +193,7 @@ function operationLabel(operation) {
             </div>
           </div>
         </div>
+        <div class="tb-chart-axis-note"><span>纵轴：归一化 QPS，高度按本组最大观测值缩放</span><span>横轴：存储后端</span><span>数值：成功请求/秒</span></div>
       </article>
     </div>
     <div v-else class="tb-insight-empty">完成正式实验后 这里会按阶段展示 Redis 和 MySQL 的真实差异</div>

@@ -91,7 +91,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div>
         <div class="tb-eyebrow">Experiment Lab / Configure</div>
         <h1>配置一场对比实验</h1>
-        <p class="tb-lead">把登录认证拆成 Token 验证 登录限流和验证码校验三个阶段 再让本机 runner 通过同一套 Java 业务服务执行 MySQL 与 Redis 对照</p>
+        <p class="tb-lead">在统一请求口径下测量 Token 验证 登录限流与验证码校验三个阶段的 MySQL 与 Redis 表现</p>
       </div>
       <div class="tb-page-actions">
         <span class="tb-live-badge"><i></i>{{ running ? 'RUNNING' : 'READY' }}</span>
@@ -100,7 +100,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 
     <div class="tb-lab-layout">
       <section class="tb-panel tb-form-panel">
-        <div class="tb-panel-head"><div><h2>实验参数</h2><div class="tb-panel-sub">一场实验 · 三个认证阶段 · 显式 backend 路由</div></div></div>
+        <div class="tb-panel-head"><div><h2>实验参数</h2><div class="tb-panel-sub">统一请求口径 · 三个认证阶段 · 显式 backend 路由</div></div></div>
         <div class="tb-form-section">
           <label>对照后端</label>
           <div class="tb-choice-row">
@@ -125,7 +125,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           <label>预热 Token<input v-model.number="warmupTokens" type="number" min="0" max="100000" /></label>
           <label>请求超时 ms<input v-model.number="timeoutMs" type="number" min="100" max="120000" /></label>
         </div>
-        <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> Token 预热保留但不计入正式汇总 验证码每轮恢复固定测试池</label>
+        <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> Token 预热记录保留但排除出正式汇总 验证码每轮恢复固定测试池</label>
         <div v-if="error" class="tb-inline-error">{{ error }}</div>
         <div class="tb-form-actions">
           <button class="tb-primary-button" type="button" :disabled="running" @click="startExperiment">{{ running ? '实验运行中…' : '启动真实实验 →' }}</button>
@@ -136,11 +136,16 @@ onBeforeUnmount(() => clearTimeout(timer))
       <aside class="tb-run-plan">
         <div class="tb-eyebrow">Run plan</div>
         <h2>一场完整的对比实验</h2>
+        <p class="tb-run-plan-intro">在同一套 Java 业务接口与数据口径下，分别测量 Redis 与 MySQL 对登录认证阶段的响应能力</p>
         <div class="tb-plan-row"><span>后端</span><strong>{{ backends.join(' + ') || '—' }}</strong></div>
         <div class="tb-plan-row"><span>认证阶段</span><strong>{{ operations.length }} 个</strong></div>
+        <div class="tb-plan-row"><span>并发档位</span><strong>{{ concurrency.join(' · ') || '—' }}</strong></div>
+        <div class="tb-plan-row"><span>单档请求</span><strong>{{ Number(requestsPerLevel).toLocaleString() }} 次</strong></div>
         <div class="tb-plan-row"><span>正式阶段样本</span><strong>{{ planCount.toLocaleString() }} 条</strong></div>
+        <div class="tb-plan-row"><span>正式重复</span><strong>{{ repetitions }} 次 · median</strong></div>
+        <div class="tb-plan-row"><span>预热策略</span><strong>{{ excludeWarmup ? '预热排除汇总' : '预热计入汇总' }}</strong></div>
         <div class="tb-plan-row"><span>统计口径</span><strong>formal / median</strong></div>
-        <div class="tb-run-note">验证码固定测试池只重置使用状态和 TTL · Session 创建只用于预热 · 结果文件仍保留 raw / summary / manifest</div>
+        <div class="tb-run-note">验证码固定测试池只重置使用状态和 TTL · Session 创建只用于预热 · 正式结果同时保留 raw / summary / manifest，便于复核每个阶段的原始测量与汇总口径</div>
       </aside>
     </div>
 
