@@ -1,6 +1,7 @@
 package com.example.tokenbench.controller;
 
 import com.example.tokenbench.service.RateLimitService;
+import com.example.tokenbench.service.TokenService;
 import com.example.tokenbench.service.VerificationCodeService;
 import com.example.tokenbench.store.BackendType;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** 正式 runner 使用的业务阶段接口，不写每请求审计，避免统计口径被审计表放大。 */
@@ -21,14 +23,17 @@ public class BenchmarkController {
 
     private final RateLimitService rateLimits;
     private final VerificationCodeService verificationCodes;
+    private final TokenService tokenService;
     private final BackendType defaultBackend;
 
     public BenchmarkController(
             RateLimitService rateLimits,
             VerificationCodeService verificationCodes,
+            TokenService tokenService,
             @Value("${storage.default-backend:redis}") String defaultBackend) {
         this.rateLimits = rateLimits;
         this.verificationCodes = verificationCodes;
+        this.tokenService = tokenService;
         this.defaultBackend = BackendType.parse(defaultBackend, BackendType.REDIS);
     }
 
@@ -82,6 +87,34 @@ public class BenchmarkController {
                 "backend", result.backend(),
                 "valid", result.valid(),
                 "consumed", result.consumed());
+    }
+
+    /** 为正式 verify 压测准备临近空闲 TTL 阈值的合法会话；setup 请求不进入正式统计。 */
+    @PostMapping("/session/prepare-renewal")
+    public Map<String, Object> prepareRenewalSessions(@RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> input = body == null ? Map.of() : body;
+        BackendType backend = backend(input.get("backend"));
+        long userId = longValue(input.get("userId"), 10001L);
+        String device = stringValue(input.get("device"), "bench-renewal");
+        int count = intValue(input.get("count"), 1_000);
+        long requestedRemaining = longValue(input.get("remainingTtlSeconds"), 600L);
+        long remainingTtlSeconds = tokenService.normalizedRenewalRemainingTtlSeconds(requestedRemaining);
+        List<Map<String, Object>> tokens = tokenService
+                .prepareRenewalTokens(userId, device, backend, count, remainingTtlSeconds)
+                .stream()
+                .map(created -> Map.<String, Object>of(
+                        "token", created.token(),
+                        "sessionId", created.sessionId(),
+                        "userId", created.userId(),
+                        "issuedAt", created.issuedAt(),
+                        "expiresAt", created.expiresAt()))
+                .toList();
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("backend", backend.wireValue());
+        response.put("count", tokens.size());
+        response.put("remainingTtlSeconds", remainingTtlSeconds);
+        response.put("tokens", tokens);
+        return response;
     }
 
     private BackendType backend(Object value) {

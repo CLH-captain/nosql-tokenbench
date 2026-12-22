@@ -73,7 +73,9 @@ public class AuthController {
         TokenService.VerificationResult result = tokenService.verifyToken(token, backend);
         audits.record(requestId, result.userId() == 0L ? null : result.userId(), backend.wireValue(),
                 "SESSION_VERIFY", result.valid() ? "SUCCESS" : "REJECTED",
-                Map.of("verificationMs", result.verificationMs()));
+                Map.of("verificationMs", result.verificationMs(),
+                        "renewed", result.renewed(),
+                        "renewalStatus", result.renewalStatus().name()));
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("requestId", requestId);
         response.put("backend", result.backend());
@@ -82,6 +84,10 @@ public class AuthController {
         response.put("sessionId", result.sessionId());
         response.put("expiresAt", result.expiresAt() == 0L ? null : result.expiresAt());
         response.put("lookupMs", result.verificationMs());
+        response.put("verificationMs", result.verificationMs());
+        response.put("renewed", result.renewed());
+        response.put("renewalStatus", result.renewalStatus().name());
+        response.put("renewalMs", result.renewalMs());
         return response;
     }
 

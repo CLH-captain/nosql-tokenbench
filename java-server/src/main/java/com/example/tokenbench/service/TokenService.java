@@ -13,7 +13,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,13 +57,36 @@ public class TokenService {
 
     public CreatedToken createToken(long userId, String device, BackendType backend) {
         long now = clock.millis();
+        return createTokenAt(userId, device, backend, now, now + idleTtlMs);
+    }
+
+    /** 为本机 benchmark 准备临近过期的合法会话，不进入正式统计。 */
+    public List<CreatedToken> prepareRenewalTokens(long userId, String device, BackendType backend,
+                                                   int count, long remainingTtlSeconds) {
+        int safeCount = Math.max(1, Math.min(100_000, count));
+        long safeRemainingSeconds = normalizedRenewalRemainingTtlSeconds(remainingTtlSeconds);
+        long now = clock.millis();
+        long expiresAt = now + safeRemainingSeconds * 1000L;
+        List<CreatedToken> tokens = new ArrayList<>(safeCount);
+        for (int index = 0; index < safeCount; index++) {
+            tokens.add(createTokenAt(userId, device, backend, now, expiresAt));
+        }
+        return tokens;
+    }
+
+    public long normalizedRenewalRemainingTtlSeconds(long requestedSeconds) {
+        long maxSeconds = Math.max(1L, renewalThresholdMs / 1000L);
+        return Math.max(1L, Math.min(maxSeconds, requestedSeconds));
+    }
+
+    private CreatedToken createTokenAt(long userId, String device, BackendType backend,
+                                       long now, long expiresAt) {
         String payload = userId + ":" + random.nextLong() + ":" + now;
         String body = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
         String signature = hmacSha256(body);
         String token = body + "." + signature;
         String sessionId = UUID.randomUUID().toString();
-        long expiresAt = now + idleTtlMs;
 
         SessionRecord session = new SessionRecord(
                 sessionId,

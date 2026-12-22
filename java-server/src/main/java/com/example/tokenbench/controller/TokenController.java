@@ -61,6 +61,9 @@ public class TokenController {
         response.put("sessionId", result.sessionId());
         response.put("expiresAt", result.expiresAt() == 0L ? null : result.expiresAt());
         response.put("verificationMs", result.verificationMs());
+        response.put("renewed", result.renewed());
+        response.put("renewalStatus", result.renewalStatus().name());
+        response.put("renewalMs", result.renewalMs());
         return response;
     }
 
