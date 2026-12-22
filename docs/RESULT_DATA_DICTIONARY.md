@@ -64,7 +64,7 @@ Overview、Explorer、正式报告
 - `code_verify` 的固定验证码内容为本机配置中的 `123456`，每次重复只重置使用状态和 TTL，不重新生成内容；
 - 限流和验证码的准备接口属于 setup，不计入 formal 请求耗时；
 - `prepare-renewal` 生成的临近过期 Token 只用于正式 `verify` 的续期池，setup 调用本身不写 raw 统计；
-- `verify` 默认每五个正式请求中的第五个使用续期池，目标续期比例为 `20%`；
+- `verify` 默认使用确定性累积分配约 `80%` 续期请求和 `20%` 普通请求，目标续期比例为 `80%`；
 - `renewal_failed_requests` 不增加 `errors`，因为续期失败不会让仍然有效的认证失败；续期失败必须通过独立字段呈现；
 - 预热请求不能进入 QPS、延迟中位数、错误率和正式样本数的汇总；
 - 如果 formal 有任何错误，summary 的 `success` 必须为 `false`，不能只看平均 QPS。
@@ -125,7 +125,7 @@ manifest 是一次实验的审计入口，当前字段如下：
 | `sessionIdleTtlSeconds` | 会话空闲 TTL，当前为 `7200` 秒 |
 | `sessionMaxLifetimeSeconds` | Token 绝对生命周期上限，当前为 `86400` 秒 |
 | `renewalThresholdRatio` | 续期阈值比例，当前为 `0.20` |
-| `renewalRequestRatio` | 正式续期请求比例，当前为 `0.20` |
+| `renewalRequestRatio` | 正式续期请求比例，当前为 `0.80` |
 | `renewalRemainingTtlSeconds` | 续期 fixture 生成时的剩余 TTL，当前为 `600` 秒 |
 | `verifyWarmupRequests` | 每后端真实 Token 验证预热请求数，正式批次为 `5000` |
 | `backendOrder` | 后端调度策略，正式批次为 `alternating-per-repeat` |

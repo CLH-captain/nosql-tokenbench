@@ -137,8 +137,8 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 - 重复次数：`2`；
 - Token 池预热：每个后端 `50,000` 个；
 - Token 验证预热：每个后端 `5,000` 次真实 `/token/verify`；
-- Token 会话续期：仅 `verify` 阶段启用，正式请求中 `20%` 使用续期池；
-- 续期池：每个后端按正式请求数的 `20%` 准备剩余 TTL `600 s` 的 Token；
+- Token 会话续期：仅 `verify` 阶段启用，默认正式请求中 `80%` 使用续期池；
+- 续期池：每个后端按正式请求数的 `80%` 准备剩余 TTL `600 s` 的 Token；
 - 续期策略：空闲 TTL `7200 s`、续期阈值 `20%`、绝对生命周期 `24 h`；
 - 后端调度：按重复序号交替执行，避免固定先后顺序影响结果；
 - 超时：`10,000 ms`；
@@ -169,7 +169,7 @@ $fixture = Invoke-RestMethod -Method Post `
 
 随后把 `$fixture.tokens[0].token` 放入 `/token/verify?backend=redis` 请求。正常验收应看到 `valid=true`、`renewed=true`、`renewalStatus=RENEWED`，并且返回的 `expiresAt` 晚于 fixture 的原过期时间。普通 `/token/create` 后立即验证应为 `renewalStatus=NOT_NEEDED`；撤销后再次验证应为 `valid=false`，且不发生续期。MySQL 只需把 `backend` 改为 `mysql` 重复同样检查。
 
-续期 fixture API 只负责准备测试数据，不写入 raw/summary；正式 runner 仍按“每五个请求中的第五个使用续期池”执行，并把续期请求数、成功率、失败率和续期 P99 单独记录。
+续期 fixture API 只负责准备测试数据，不写入 raw/summary；正式 runner 使用确定性累积分配约 `80%` 续期请求和 `20%` 普通请求，并把续期请求数、成功率、失败率和续期 P99 单独记录。
 
 ## 6. 结果查看与解释
 
@@ -187,7 +187,7 @@ $fixture = Invoke-RestMethod -Method Post `
 
 如果需要说明系统行为，可以点击顶部“操作日志”，展示刚刚进行过的 API 演示和实验操作，以及按日期筛选的效果。
 
-正式续期验收批次可使用缩小但能拉开并发差异的配置：仅选择 `verify`，并发 `800、1000、1500、2000`，每档请求 `5,000`，重复 `3` 次，Token 池 `50,000`，真实验证预热 `5,000`，续期比例 `20%`，续期池剩余 TTL `600 s`。验收时应同时检查 `renewal_rate≈0.20`、续期失败率、`renewal_p99_ms` 以及总 QPS/P99，不应只看一个胜负数字。
+正式续期验收批次可使用缩小但能拉开并发差异的配置：仅选择 `verify`，并发 `800、1000、1500、2000`，每档请求 `5,000`，重复 `3` 次，Token 池 `50,000`，真实验证预热 `5,000`，续期比例 `80%`，续期池剩余 TTL `600 s`。验收时应同时检查 `renewal_rate≈0.80`、续期失败率、`renewal_p99_ms` 以及总 QPS/P99，不应只看一个胜负数字。
 
 ## 7. 停止本项目服务
 
@@ -216,4 +216,5 @@ Stop-Process -Id <Redis_PID> -Force
 - [联调与冒烟报告](SMOKE_TEST_REPORT.md)
 - [实验设计](EXPERIMENT_DESIGN.md)
 - [滑动续期实测报告](TEST_REPORT_SLIDING_RENEWAL.md)
+- [80%续期专项报告](TEST_REPORT_SLIDING_RENEWAL_80.md)
 - [升级日志](../UPGRADE_CHANGELOG.md)

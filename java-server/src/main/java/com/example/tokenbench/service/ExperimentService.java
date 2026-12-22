@@ -285,7 +285,7 @@ public class ExperimentService {
         config.put("sessionIdleTtlSeconds", sessionIdleTtlSeconds);
         config.put("sessionMaxLifetimeSeconds", sessionMaxLifetimeSeconds);
         config.put("renewalThresholdRatio", renewalThresholdRatio);
-        config.put("renewalRequestRatio", 0.20);
+        config.put("renewalRequestRatio", 0.80);
         int maxRenewalRemainingSeconds = Math.max(30,
                 (int) Math.floor(sessionIdleTtlSeconds * renewalThresholdRatio));
         config.put("renewalRemainingTtlSeconds",

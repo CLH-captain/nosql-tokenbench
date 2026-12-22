@@ -988,6 +988,59 @@ Java 服务：
 
 这次升级证明的是“在原有完整登录认证链路中加入真实滑动续期后，Redis 的吞吐和续期尾延迟在本机正式批次领先”。它不证明 Redis 在所有 `verify` 档位都天然领先，也不把 Redis 当成 MySQL 的替代品。若某个档位整体 P99 接近甚至 MySQL 略优，应分别查看总链路 P99、续期 P99、QPS 和失败率；共同的验签与 HTTP 成本可能掩盖存储层差距，这正是本实验需要解释的边界。
 
+### CHG-BENCH-035：将续期比例调整为 80% 并完成高活跃会话专项压测
+
+- 日期：2026-12-22
+- 来源：用户要求把续期比例从 `20%` 提高到 `80%`，普通验证保留 `20%`，观察 Redis 优势是否更加明显。
+- 目标：保持同一完整 `verify` 链路、同一并发档位、同一请求数和同一统计规则，只改变续期请求比例；上一轮 20% 报告继续保留，不覆盖历史证据。
+
+#### 1. 代码调整
+
+- `python-loadtest/runner.py`：默认 `renewalRequestRatio` 从 `0.20` 改为 `0.80`；续期请求选择从“每五个固定取一个”改为确定性累积分配算法。
+- 新算法使用 `floor((i+1)×ratio) > floor(i×ratio)` 判断第 `i` 个请求是否进入续期池，并使用 `floor(i×ratio)` 定位续期 Token，确保 5000 个请求准确分配为约 4000 个续期请求和约 1000 个普通请求，不会因 `round(1/0.8)=1` 而错误地把所有请求都变成续期请求。
+- `java-server/src/main/java/com/example/tokenbench/service/ExperimentService.java`：默认配置输出 `renewalRequestRatio=0.80`。
+- `frontend/src/components/LabPage.vue`：默认 Run Plan 显示 `80% · 每 5 个取 4 个`。
+- `python-loadtest/test_runner.py`：改为校验十个请求中八个确定性续期位置和 80% summary 字段。
+- `README.md`、`docs/EXPERIMENT_DESIGN.md`、`docs/DEMO_RUNBOOK.md`、`docs/RESULT_DATA_DICTIONARY.md`：同步新默认口径，并明确这是高活跃会话续期压力场景，不代表所有登录流量的平均比例。
+- 新增 `docs/TEST_REPORT_SLIDING_RENEWAL_80.md`，保留 20% 与 80% 结果对照。
+
+#### 2. 运行过程和故障边界
+
+- 首次尝试 `run_20261222_183351_06a074` 在 Redis 续期 fixture 准备阶段失败，Java 返回 `RedisConnectionFailureException: Connection refused`；没有产生正式 raw/summary，未纳入性能结论。
+- 检查发现 Redis 进程已退出，`D:\Redis\dump.rdb` 仍在，数据没有被删除；使用本机后台方式重新启动 `D:\Redis\redis-server.exe` 后，`/api/health/ready` 恢复为 `UP`。
+- 恢复 Redis 后重新执行，避免把服务中断误报为 Redis 性能结果。
+
+#### 3. 80% 正式实验记录
+
+- runId：`run_20261222_183704_14aa56`；
+- 操作：仅 `verify`；并发：`800、1000、1500、2000`；每档 `5000` 请求；重复 `3` 次；
+- 每后端 Token 池 `50000`，真实验证预热 `5000`，续期池剩余 TTL `600 s`；
+- 正式请求 `120000`，续期请求 `96000`，普通验证约 `24000`；raw `28` 行，summary `8` 行；
+- 两个后端续期触发率均为 `80%`，续期成功率均为 `100%`，续期失败数均为 `0`，认证错误率均为 `0`；
+
+| 并发 | MySQL QPS | Redis QPS | Redis/MySQL | QPS 优势 | MySQL 总 P99 | Redis 总 P99 | MySQL 续期 P99 | Redis 续期 P99 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 800 | 3631.750 | 3850.980 | 1.060× | +6.0% | 58.132 ms | 50.856 ms | 57.915 ms | 50.325 ms |
+| 1000 | 3515.680 | 3980.650 | 1.132× | +13.2% | 61.967 ms | 49.196 ms | 61.967 ms | 49.998 ms |
+| 1500 | 3283.020 | 3450.900 | 1.051× | +5.1% | 63.370 ms | 63.174 ms | 63.830 ms | 64.057 ms |
+| 2000 | 3259.690 | 3487.580 | 1.070× | +7.0% | 65.090 ms | 60.492 ms | 65.136 ms | 60.438 ms |
+
+#### 4. 结果判断
+
+- 80% 续期后，Redis 在四个并发档位的吞吐仍全部领先，优势范围为 `5.1%～13.2%`；
+- 总体 P99 在 800、1000、2000 并发由 Redis 更低，1500 并发几乎持平；
+- 80% 没有带来数量级差距，说明 HMAC、HTTP、Java 调度、JSON 反序列化和同机 MySQL Buffer Pool 仍然是完整链路的重要共同成本；
+- 该场景可以作为“高活跃会话续期压力”展示，不能说成所有登录认证请求天然有 80% 会续期；
+- 结论仍以 QPS、总体 P99、续期 P99、续期成功率和错误率共同解释，不能只截取 Redis 领先的单一数字。
+
+#### 5. 验证记录
+
+- `python -m unittest discover -s python-loadtest -p "test_*.py" -v`：80% 调度测试通过；
+- `python -m py_compile python-loadtest/runner.py python-loadtest/test_runner.py`：通过；
+- `npm.cmd run build`：前端仍使用 80% 默认 Run Plan；
+- 正式批次状态：`succeeded`，`28` 条 raw、`8` 条 summary；
+- 恢复 Redis 后 `GET /api/health/ready`：HTTP 200，状态 `UP`。
+
 ## 下一步门禁
 
-视觉方案、Vue 壳层、v2.1 后端基础、真实联调、登录认证三阶段实验、项目操作日志、多维结果展示和 v2.2 滑动续期升级已完成。后续如果继续扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.2 正式统计。
+视觉方案、Vue 壳层、v2.1 后端基础、真实联调、登录认证三阶段实验、项目操作日志、多维结果展示、20% 续期基线和 80% 高活跃续期专项均已完成。后续如果继续扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把失败批次或旧 `bench_result.csv` 当作 v2.2 正式统计。

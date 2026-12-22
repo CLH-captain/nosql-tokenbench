@@ -155,12 +155,14 @@ def number(value: float) -> float:
     return round(float(value), 3)
 
 
-def should_use_renewal(request_index: int, renewal_ratio: float = 0.20) -> bool:
-    """固定 80/20 工作负载中，每五个请求的第五个进入续期池。"""
+def should_use_renewal(request_index: int, renewal_ratio: float = 0.80) -> bool:
+    """用确定性累积分配续期请求，支持 20/80 等非倒数比例且不使用随机采样。"""
+    renewal_ratio = max(0.0, min(1.0, float(renewal_ratio)))
     if renewal_ratio <= 0:
         return False
-    interval = max(1, int(round(1 / renewal_ratio)))
-    return (request_index + 1) % interval == 0
+    if renewal_ratio >= 1:
+        return True
+    return math.floor((request_index + 1) * renewal_ratio) > math.floor(request_index * renewal_ratio)
 
 
 def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
@@ -210,7 +212,7 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
                  rate_key: str = "", verification_prefix: str = "",
                  verification_code: str = "123456", verification_user_id: int = 10001,
                  renewal_token_pool: list[str] | None = None,
-                 renewal_ratio: float = 0.20) -> tuple[dict[str, Any], list[str]]:
+                 renewal_ratio: float = 0.80) -> tuple[dict[str, Any], list[str]]:
     latencies: list[float] = []
     renewal_latencies: list[float] = []
     new_tokens: list[str] = []
@@ -234,8 +236,7 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
             payload = {}
         elif operation == "verify":
             if renewal_request:
-                interval = max(1, int(round(1 / renewal_ratio)))
-                renewal_index = request_index // interval
+                renewal_index = math.floor(request_index * renewal_ratio)
                 token = renewal_token_pool[renewal_index] if renewal_index < len(renewal_token_pool) else ""
             else:
                 token = random.choice(token_pool) if token_pool else ""
@@ -403,7 +404,7 @@ def run(config: dict[str, Any]) -> None:
     verification_user_id = int(config.get("verificationFixtureUserId", 10001))
     verification_code = str(config.get("verificationFixtureCode", "123456"))
     verification_ttl_seconds = int(config.get("verificationFixtureTtlSeconds", 300))
-    renewal_ratio = max(0.0, min(1.0, float(config.get("renewalRequestRatio", 0.20))))
+    renewal_ratio = max(0.0, min(1.0, float(config.get("renewalRequestRatio", 0.80))))
     renewal_remaining_ttl_seconds = int(config.get("renewalRemainingTtlSeconds", 600))
     session_idle_ttl_seconds = int(config.get("sessionIdleTtlSeconds", 7200))
     session_max_lifetime_seconds = int(config.get("sessionMaxLifetimeSeconds", 86400))
