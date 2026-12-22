@@ -253,7 +253,7 @@ public class ExperimentService {
                 List.of("verify", "rate_limit", "code_verify"));
         List<String> backends = stringList(input.get("backends"), List.of("mysql", "redis"));
         List<Integer> concurrency = integerList(input.get("concurrency"),
-                List.of(10, 50, 100, 200, 400, 600));
+                List.of(10, 50, 100, 200, 400, 600, 800, 1000));
         operations = operations.stream()
                 .filter(value -> value.equals("create") || value.equals("verify")
                         || value.equals("rate_limit") || value.equals("code_verify"))

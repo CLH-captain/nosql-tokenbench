@@ -7,7 +7,7 @@ defineEmits(['navigate'])
 
 const backends = ref(['mysql', 'redis'])
 const operations = ref(['verify', 'rate_limit', 'code_verify'])
-const concurrency = ref([10, 50, 100, 200, 400, 600])
+const concurrency = ref([10, 50, 100, 200, 400, 600, 800, 1000])
 const requestsPerLevel = ref(2000)
 const repetitions = ref(2)
 const warmupTokens = ref(5000)
@@ -116,7 +116,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div class="tb-form-section">
           <label>并发档位</label>
           <div class="tb-choice-row tb-choice-wrap">
-            <button v-for="item in [10, 50, 100, 200, 400, 600]" :key="item" type="button" class="tb-choice tb-choice-small" :class="{ selected: concurrency.includes(item) }" @click="toggle(concurrency, item)">{{ item }}</button>
+            <button v-for="item in [10, 50, 100, 200, 400, 600, 800, 1000]" :key="item" type="button" class="tb-choice tb-choice-small" :class="{ selected: concurrency.includes(item) }" @click="toggle(concurrency, item)">{{ item }}</button>
           </div>
         </div>
         <div class="tb-form-grid">

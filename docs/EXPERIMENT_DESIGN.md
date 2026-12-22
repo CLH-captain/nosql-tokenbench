@@ -32,7 +32,7 @@
 | 存储后端 | MySQL `nosql_token_bench` 与 Redis `ntb:v2:` |
 | Token 安全流程 | HMAC-SHA256 → SHA-256 token hash → 后端查询 → 撤销/过期判断 |
 | 正式操作 | `verify`、`rate_limit`、`code_verify` |
-| 并发档位 | `10、50、100、200、400、600` |
+| 并发档位 | `10、50、100、200、400、600、800、1000` |
 | 每档请求数 | `2,000` |
 | 正式重复 | `2` 次，summary 使用中位数 |
 | Token 预热 | 每个后端 `5,000` 个，`excludeWarmup=true` |

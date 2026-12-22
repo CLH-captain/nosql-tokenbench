@@ -45,8 +45,8 @@ export const pageConfigs = {
     cards: [
       { label: '实验模式', value: 'MySQL vs Redis', detail: '对照实验 · 统一数据集' },
       { label: '测试阶段', value: 'Token / 限流 / 验证码', detail: '同一场登录认证实验' },
-      { label: '并发档位', value: '10 · 50 · 100 · 200 · 400 · 600', detail: '本机演示默认值' },
-      { label: '运行计划', value: '36 条阶段汇总', detail: '2 次重复 · 中位数汇总' }
+      { label: '并发档位', value: '10 · 50 · 100 · 200 · 400 · 600 · 800 · 1000', detail: '本机演示默认值' },
+      { label: '运行计划', value: '48 条阶段汇总', detail: '2 次重复 · 中位数汇总' }
     ]
   },
   explorer: {

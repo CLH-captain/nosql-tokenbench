@@ -319,7 +319,7 @@ def run(config: dict[str, Any]) -> None:
     base_url = str(config["baseUrl"]).rstrip("/")
     operations = [str(item) for item in config.get("operations", ["verify", "rate_limit", "code_verify"])]
     backends = [str(item) for item in config.get("backends", ["mysql", "redis"])]
-    concurrency_levels = [int(item) for item in config.get("concurrency", [10, 50, 100, 200, 400, 600])]
+    concurrency_levels = [int(item) for item in config.get("concurrency", [10, 50, 100, 200, 400, 600, 800, 1000])]
     requests_per_level = int(config.get("requestsPerLevel", 2_000))
     repetitions = int(config.get("repetitions", 2))
     warmup_tokens = int(config.get("warmupTokens", 5_000))

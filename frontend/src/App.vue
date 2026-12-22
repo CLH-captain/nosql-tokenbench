@@ -44,7 +44,7 @@ function toExperimentRun(row) {
   const config = row?.config || {}
   const operations = listValue(config.operations, ['verify', 'rate_limit', 'code_verify'])
   const backends = listValue(config.backends, ['mysql', 'redis'])
-  const concurrency = listValue(config.concurrency, [10, 50, 100, 200, 400, 600]).map(Number).filter(Number.isFinite)
+  const concurrency = listValue(config.concurrency, [10, 50, 100, 200, 400, 600, 800, 1000]).map(Number).filter(Number.isFinite)
   const repetitions = Number(config.repetitions) || 2
   const requestsPerLevel = Number(config.requestsPerLevel) || 2000
   const summaryRows = backends.length * operations.length * concurrency.length
@@ -147,7 +147,7 @@ function applyLiveResults(result) {
     ? 'rate_limit'
     : rows.some(row => row.operation === 'verify') ? 'verify' : 'code_verify'
   const stageRows = rows.filter(row => String(row.operation || row.op || '').toLowerCase() === focusOperation)
-  const focusConcurrency = Math.max(...stageRows.map(row => Number(row.concurrency)).filter(Boolean), 600)
+  const focusConcurrency = Math.max(...stageRows.map(row => Number(row.concurrency)).filter(Boolean), 1000)
   const redisRow = stageRows.find(row => row.backend === 'redis' && Number(row.concurrency) === focusConcurrency)
     || stageRows.find(row => row.backend === 'redis')
   const mysqlRow = stageRows.find(row => row.backend === 'mysql' && Number(row.concurrency) === focusConcurrency)
@@ -159,6 +159,9 @@ function applyLiveResults(result) {
   const mysqlP99 = Number(mysqlRow?.p99_ms_median ?? mysqlRow?.p99_ms ?? metrics.value.mysqlP99 ?? metrics.value.p99)
   const redisErrors = Number(redisRow?.error_rate_max ?? redisRow?.error_rate ?? 0)
   const mysqlErrors = Number(mysqlRow?.error_rate_max ?? mysqlRow?.error_rate ?? 0)
+  const concurrencyText = [...new Set(rows.map(row => Number(row.concurrency)).filter(Number.isFinite))]
+    .sort((left, right) => left - right)
+    .join(' · ')
   const p99Delta = mysqlP99 ? Number(((mysqlP99 - redisP99) / mysqlP99 * 100).toFixed(1)) : 0
   const redisAhead = redisQps >= mysqlQps
   metrics.value = {
@@ -194,7 +197,7 @@ function applyLiveResults(result) {
       name: '登录认证阶段 · Redis vs MySQL',
       meta: `${new Set(rows.map(row => row.operation)).size} 个阶段 · ${new Set(rows.map(row => row.concurrency)).size} 档并发 · ${rows.length} 条汇总`,
       stages: 'Token 验证 · 登录限流 · 验证码校验',
-      concurrency: '10 · 50 · 100 · 200 · 400 · 600',
+      concurrency: concurrencyText || '10 · 50 · 100 · 200 · 400 · 600 · 800 · 1000',
       requests: '144,000 次',
       repetitions: '2 次 · median',
       status: '完成'
