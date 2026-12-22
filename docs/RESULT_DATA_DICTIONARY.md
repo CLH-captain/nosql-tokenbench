@@ -1,4 +1,4 @@
-# TokenBench v2.1 结果数据字典
+# TokenBench v2.2 结果数据字典
 
 本文定义实验执行器生成的三个正式结果文件，以及 Java 写入 MySQL 结果索引时采用的字段口径。
 
@@ -48,15 +48,24 @@ Overview、Explorer、正式报告
 | `timeout_count` | int | 客户端超时或连接超时数 |
 | `token_pool_size` | int | 当前可用于 `verify` 的 Token 池规模；其他阶段记录当时的池规模 |
 | `client_host` | string | 压测客户端机器名 |
+| `renewal_requests` | int | 本批次进入临近过期续期池的请求数；仅 `verify` formal 有意义 |
+| `renewal_success_requests` | int | 响应 `renewalStatus=RENEWED` 的续期请求数 |
+| `renewal_failed_requests` | int | 响应 `renewalStatus=RENEWAL_FAILED` 的续期请求数；不等同于认证失败 |
+| `renewal_rate` | decimal | `renewal_requests / total_requests` |
+| `renewal_p99_ms` | decimal | 仅续期请求的端到端客户端 P99，单位毫秒 |
 
 ### 2.1 阶段规则
 
 - `warmup` 必须保留，便于说明连接建立、JVM 和缓存进入稳定状态的过程；当前 warmup 使用 `create` 操作准备 Token 池；
+- `warmup_verify` 必须保留，表示使用真实 `/token/verify` 预热 HMAC、HTTP、连接池和后端查询路径；
 - `formal` 才能进入 `bench_summary.csv`；
 - 预热请求可以写入 MySQL 和 Redis，因为它们的目的就是准备真实数据；会话创建不属于当前正式阶段；
 - 当前正式阶段为 `verify`、`rate_limit` 和 `code_verify`；
 - `code_verify` 的固定验证码内容为本机配置中的 `123456`，每次重复只重置使用状态和 TTL，不重新生成内容；
 - 限流和验证码的准备接口属于 setup，不计入 formal 请求耗时；
+- `prepare-renewal` 生成的临近过期 Token 只用于正式 `verify` 的续期池，setup 调用本身不写 raw 统计；
+- `verify` 默认每五个正式请求中的第五个使用续期池，目标续期比例为 `20%`；
+- `renewal_failed_requests` 不增加 `errors`，因为续期失败不会让仍然有效的认证失败；续期失败必须通过独立字段呈现；
 - 预热请求不能进入 QPS、延迟中位数、错误率和正式样本数的汇总；
 - 如果 formal 有任何错误，summary 的 `success` 必须为 `false`，不能只看平均 QPS。
 
@@ -79,6 +88,13 @@ summary 按 `run_id + backend + operation + concurrency` 生成一行，使用�
 | `p95_ms_median` | decimal | 重复批次 P95 的中位数 |
 | `p99_ms_median` | decimal | 重复批次 P99 的中位数 |
 | `error_rate_max` | decimal | 重复批次中最高错误率 |
+| `renewal_requests_median` | decimal | 续期请求数的中位数 |
+| `renewal_success_requests_median` | decimal | 续期成功数的中位数 |
+| `renewal_failed_requests_median` | decimal | 续期失败数的中位数 |
+| `renewal_rate_median` | decimal | 续期触发率的中位数 |
+| `renewal_success_rate_median` | decimal | 续期成功率的中位数 |
+| `renewal_p99_ms_median` | decimal | 续期请求 P99 的中位数，单位毫秒 |
+| `renewal_failure_rate_max` | decimal | 重复批次中最高续期失败率 |
 | `formal_sample_count` | int | 参与汇总的 formal raw 行数，当前报告为 `2` |
 | `success` | boolean | 所有参与汇总的 formal 批次是否无错误 |
 
@@ -106,6 +122,13 @@ manifest 是一次实验的审计入口，当前字段如下：
 | `verificationFixtureUserId` | 验证码固定测试用户，当前为 `10001` |
 | `verificationFixtureCode` | 验证码固定测试码，当前为 `123456` |
 | `verificationFixtureTtlSeconds` | 验证码固定测试池 TTL，当前为 `300` 秒 |
+| `sessionIdleTtlSeconds` | 会话空闲 TTL，当前为 `7200` 秒 |
+| `sessionMaxLifetimeSeconds` | Token 绝对生命周期上限，当前为 `86400` 秒 |
+| `renewalThresholdRatio` | 续期阈值比例，当前为 `0.20` |
+| `renewalRequestRatio` | 正式续期请求比例，当前为 `0.20` |
+| `renewalRemainingTtlSeconds` | 续期 fixture 生成时的剩余 TTL，当前为 `600` 秒 |
+| `verifyWarmupRequests` | 每后端真实 Token 验证预热请求数，正式批次为 `5000` |
+| `backendOrder` | 后端调度策略，正式批次为 `alternating-per-repeat` |
 | `rawPath` / `summaryPath` | 结果文件路径 |
 | `rawRows` / `summaryRows` | 文件行数，不含 CSV 表头 |
 | `errors` | runner 级错误列表 |

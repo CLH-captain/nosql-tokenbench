@@ -1,6 +1,6 @@
-# TokenBench v2.1 登录认证阶段实验设计
+# TokenBench v2.2 登录认证阶段实验设计
 
-本文是当前实现和现场汇报的唯一实验口径。最终方案不再拆分成两个展示模式，也不保留旧版 `create`/`verify` 正式基线。一次实验覆盖登录认证中的三个关键阶段，分别展示 Redis 和 MySQL 在各自业务动作上的差异。
+本文是当前实现和现场汇报的唯一实验口径。最终方案不再拆分成两个展示模式，也不保留旧版 `create`/`verify` 正式基线。一次实验覆盖登录认证中的三个关键阶段，分别展示 Redis 和 MySQL 在各自业务动作上的差异；其中 `verify` 在完整认证链路中增加条件滑动续期，用来观察 TTL 续期带来的真实读写差异。
 
 ## 1. 实验问题
 
@@ -18,7 +18,7 @@
 
 | operation | 业务含义 | 正式请求做什么 | 不包含什么 |
 |---|---|---|---|
-| `verify` | Token 验证 | HMAC-SHA256 验签、计算 hash、查询存储、检查撤销/过期状态 | 不绕过验签直接查 Redis |
+| `verify` | Token 验证 | HMAC-SHA256 验签、计算 hash、查询存储、检查撤销/过期状态，必要时条件续期 | 不绕过验签直接查 Redis，不把续期 setup 计入正式请求 |
 | `rate_limit` | 登录接口固定窗口限流 | 对同一类登录请求执行计数检查，返回 allowed/count/remaining | 不把超过限额的业务拒绝当成客户端错误 |
 | `code_verify` | 一次性验证码校验 | 读取验证码、比较 hash、成功后消费验证码 | 不把验证码生成时间计入正式统计 |
 
@@ -31,6 +31,9 @@
 | 业务入口 | Java Spring Boot HTTP API |
 | 存储后端 | MySQL `nosql_token_bench` 与 Redis `ntb:v2:` |
 | Token 安全流程 | HMAC-SHA256 → SHA-256 token hash → 后端查询 → 撤销/过期判断 |
+| 会话续期策略 | 空闲 TTL `7200 s`；剩余 TTL `<=20%` 时尝试续期；绝对生命周期 `86400 s` |
+| 正式续期比例 | `80%` 普通验证 + `20%` 临近过期验证；每五个正式请求的第五个进入续期池 |
+| 续期池 | 每个后端按正式请求数的 `20%` 准备剩余 TTL `600 s` 的 fixture Token |
 | 正式操作 | `verify`、`rate_limit`、`code_verify` |
 | 并发档位 | `10、50、100、200、400、600、800、1000` |
 | 每档请求数 | `2,000` |
@@ -44,7 +47,7 @@
 | 验证码 TTL | `300 s` |
 | 执行约束 | 同一时间只允许一个实验批次 |
 
-正式请求总量为 `192,000`（`2 后端 × 3 阶段 × 8 档并发 × 2 重复 × 2,000`）。唯一自变量是 `backend=mysql|redis`；阶段是同一业务场景中的分层观察维度，不是两套彼此割裂的实验。
+正式请求总量为 `192,000`（`2 后端 × 3 阶段 × 8 档并发 × 2 重复 × 2,000`）。其中 `verify` 的续期请求只占该阶段正式请求的 20%，setup 不计入该数量。唯一自变量是 `backend=mysql|redis`；阶段是同一业务场景中的分层观察维度，不是两套彼此割裂的实验。
 
 ## 3. 业务实现口径
 
@@ -58,6 +61,24 @@ body: {"token":"..."}
 ```
 
 Redis 读取 `ntb:v2:session:{tokenHash}` 并检查 TTL；MySQL 按唯一 Token hash 查询 `tb_login_session`，再检查 `expires_at` 和撤销状态。验证失败的签名在访问存储前直接结束，两个后端的安全链路不分叉。
+
+完整验证链路固定为：
+
+```text
+HMAC 验签 → SHA-256 token hash → 后端查询 → revoked/expiry 判断
+→ 绝对生命周期判断 → 临近过期时条件续期 → 返回认证结果
+```
+
+续期不是重新签发 Token，也不会改变 Token 的身份字段。Redis 使用 `SET ... XX` 只更新仍存在的会话 Key，并同步刷新 TTL 和用户会话索引；MySQL 使用带 `revoked_at IS NULL` 与 `expires_at > CURRENT_TIMESTAMP(3)` 条件的 `UPDATE`，并复用 `tb_login_session.last_seen_at`。如果续期写入失败，响应仍保持 `valid=true`，只将 `renewalStatus` 标记为 `RENEWAL_FAILED`；无效、撤销、过期或达到绝对生命周期上限的 Token 不会续期。
+
+压测 setup 接口为：
+
+```text
+POST /api/benchmark/session/prepare-renewal
+body: {"backend":"redis","userId":10001,"device":"bench-renewal","count":1000,"remainingTtlSeconds":600}
+```
+
+setup 返回的 Token 只进入 runner 的续期池，不写入 raw/summary，不计入 QPS、延迟和错误率。
 
 ### 3.2 登录限流
 
@@ -93,16 +114,16 @@ body: {"backend":"mysql|redis", "userId":10001, "scene":"...", "code":"123456"}
 
 ## 4. 预热和正式统计
 
-预热分为两层：第一层使用真实 `/token/create` 建立可重复验证的 Token 池，第二层使用真实 `/token/verify` 预热 HMAC、HTTP 连接、连接池、Redis GET/Jackson 反序列化和 MySQL JDBC 查询路径。两类预热都写入 MySQL 或 Redis，但有以下硬性规则：
+预热分为两层：第一层使用真实 `/token/create` 建立可重复验证的 Token 池，第二层使用真实 `/token/verify` 预热 HMAC、HTTP 连接、连接池、Redis GET/Jackson 反序列化和 MySQL JDBC 查询路径。`verify` 正式组还会在 setup 阶段准备剩余 TTL 为 600 秒的续期 Token 池，但续期池准备不属于正式请求。三类准备动作都写入 MySQL 或 Redis，但有以下硬性规则：
 
 - `phase=warmup` 和 `phase=warmup_verify` 行必须保留在 `bench_raw.csv`，用于审计和解释启动成本
 - warmup 不进入 `bench_summary.csv`
 - warmup 不参与 QPS、P50/P95/P99、错误率和正式样本数
-- 验证码池准备和限流 Key 的初始化同样属于 setup，不计入正式阶段耗时
+- Token 续期池、验证码池和限流 Key 的初始化同样属于 setup，不计入正式阶段耗时
 
 为避免固定执行顺序造成 JVM、连接池、CPU 和 GC 状态偏差，runner 先为两个后端分别完成两层预热，再按“同一操作 + 同一并发档位 + 同一重复序号”成对执行正式请求。奇数重复按配置顺序执行，偶数重复反转后端顺序；summary 仍只按后端、操作和并发档位汇总正式行。
 
-正式请求只统计三个 operation。每个后端、阶段、并发档位和重复序号形成一组，runner 记录整体耗时和每个请求延迟，再按重复序号计算中位数。
+正式请求只统计三个 operation。每个后端、阶段、并发档位和重复序号形成一组，runner 记录整体耗时和每个请求延迟，再按重复序号计算中位数。`verify` 组额外记录续期请求数、成功数、失败数、续期比例和续期请求的 P99；续期失败不会增加认证错误数，但会单独进入续期失败率。
 
 ## 5. 结果文件和数据库索引
 
@@ -110,7 +131,7 @@ body: {"backend":"mysql|redis", "userId":10001, "scene":"...", "code":"123456"}
 Java Experiment API
         ↓
 Python runner
-        ├── bench_raw.csv       warmup + formal 原始批次
+        ├── bench_raw.csv       warmup + warmup_verify + formal 原始批次
         ├── bench_summary.csv   只汇总 formal
         ├── bench_manifest.json 运行上下文和审计信息
         └── runs/{runId}.*      状态、日志和异常
@@ -132,7 +153,7 @@ run_id + backend + operation + concurrency + repeat_index + phase
 run_id + backend + operation + concurrency
 ```
 
-summary 中至少包含 QPS、平均延迟、P50、P95、P99、错误率、正式重复数和 success 标识。前端图表只能消费 summary，不得重新从视觉占位数据推导曲线。
+summary 中至少包含 QPS、平均延迟、P50、P95、P99、错误率、正式重复数和 success 标识；v2.2 还包含 `renewal_requests_median`、`renewal_success_requests_median`、`renewal_failed_requests_median`、`renewal_rate_median`、`renewal_success_rate_median`、`renewal_p99_ms_median` 和 `renewal_failure_rate_max`。前端图表只能消费 summary，不得重新从视觉占位数据推导曲线。
 
 ## 6. 指标定义
 
@@ -143,6 +164,10 @@ summary 中至少包含 QPS、平均延迟、P50、P95、P99、错误率、正�
 - 超时数：客户端超时或连接失败的请求数量
 - QPS 倍率：`Redis QPS / MySQL QPS`，大于 `1.00` 表示 Redis 更高
 - 延迟改善：`(MySQL P99 - Redis P99) / MySQL P99`
+- 续期触发率：`renewal_requests / total_requests`，目标值为 `20%`
+- 续期成功率：`renewal_success_requests / renewal_requests`
+- 续期 P99：仅对续期请求的端到端客户端延迟计算 P99，单位为毫秒
+- 续期失败率：`renewal_failed_requests / renewal_requests`，与认证错误率分开解释
 - 正式结果：两个重复的中位数；错误率使用重复批次中的最大值
 
 ## 7. 前端展示设计
@@ -160,7 +185,7 @@ summary 中至少包含 QPS、平均延迟、P50、P95、P99、错误率、正�
 
 ### 7.2 实验控制台
 
-前端默认一次勾选三个认证阶段，可以调整后端、并发、请求数、重复次数、预热数量和超时。实验成功后直接加载该 run 的 summary，在当前页展示三类图表，避免用户还要去文件夹找 CSV。
+前端默认一次勾选三个认证阶段，可以调整后端、并发、请求数、重复次数、预热数量和超时。`verify` 默认携带 20% 续期请求比例和 600 秒续期池剩余 TTL；实验成功后直接加载该 run 的 summary，在当前页展示三类阶段图表和会话续期指标卡，避免用户还要去文件夹找 CSV。
 
 ### 7.3 数据库 Explorer、API Console 和健康诊断
 
@@ -168,6 +193,12 @@ summary 中至少包含 QPS、平均延迟、P50、P95、P99、错误率、正�
 - API Console 支持人工创建/验签/撤销会话、发送/校验验证码和检查限流，适合答辩时做业务闭环演示
 - 健康诊断分别检查 Java、MySQL、Redis、schema、结果目录和 runner，并返回可定位的失败原因
 - 顶部“操作日志”按钮打开右侧消息中心，默认显示最近的业务操作，也支持按日期查询；页面切换和刷新不写入日志
+
+## 9. v2.2 滑动续期验收口径
+
+滑动续期不是第二种认证模式，而是 `verify` 业务阶段内部的一条条件分支。普通 Token 仍然只读查询；只有剩余 TTL 不超过 `7200 × 20% = 1440 秒` 时，才尝试把过期时间推进到 `min(now + 7200 秒, issuedAt + 86400 秒)`。因此它保留了真实登录会话的“活跃用户续期、长期不活跃会话自然过期”语义。
+
+本机正式验收推荐使用：`verify`、并发 `800/1000/1500/2000`、每档 `5000` 请求、`3` 次重复、每后端 `50000` 个 Token、每后端 `5000` 次真实验证预热、`20%` 续期请求比例。若回答“Redis 为什么在 Token 验证阶段没有数量级领先”，应说明完整链路还包含 HMAC、SHA-256、HTTP、线程调度和 JSON 反序列化；本轮设计的证据重点是续期写入的 P99、成功率和在更高并发下的整体 QPS，而不是预先承诺 Redis 在所有档位都胜出。
 
 ## 8. 可信度边界
 

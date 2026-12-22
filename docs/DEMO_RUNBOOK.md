@@ -1,4 +1,4 @@
-# TokenBench v2.1 本机演示手册
+# TokenBench v2.2 本机演示手册
 
 本手册用于课堂现场从空闲工作区启动项目、检查环境、执行业务演示和启动缩小规模正式实验。命令默认使用本机当前端口：Redis `6379`、Java `8081`、前端 `5175`。
 
@@ -137,6 +137,9 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 - 重复次数：`2`；
 - Token 池预热：每个后端 `50,000` 个；
 - Token 验证预热：每个后端 `5,000` 次真实 `/token/verify`；
+- Token 会话续期：仅 `verify` 阶段启用，正式请求中 `20%` 使用续期池；
+- 续期池：每个后端按正式请求数的 `20%` 准备剩余 TTL `600 s` 的 Token；
+- 续期策略：空闲 TTL `7200 s`、续期阈值 `20%`、绝对生命周期 `24 h`；
 - 后端调度：按重复序号交替执行，避免固定先后顺序影响结果；
 - 超时：`10,000 ms`；
 - 保留并排除预热：开启；
@@ -153,6 +156,21 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 
 小配置只用于链路确认，正式展示差异建议使用默认配置；如果本机内存或执行时间不足，可优先把 Token 池降到 `20,000`，但应保留真实验证预热和交替后端调度。
 
+### 5.1 滑动续期链路验收
+
+滑动续期仍然是完整 `verify` 链路的一部分，不需要切换到第二个实验模式。可以在 API Console 或 PowerShell 中先准备一个剩余 TTL 为 600 秒的会话：
+
+```powershell
+$fixture = Invoke-RestMethod -Method Post `
+  -Uri 'http://127.0.0.1:8081/api/benchmark/session/prepare-renewal' `
+  -ContentType 'application/json' `
+  -Body (@{backend='redis'; userId=10001; device='bench-renewal'; count=1; remainingTtlSeconds=600} | ConvertTo-Json)
+```
+
+随后把 `$fixture.tokens[0].token` 放入 `/token/verify?backend=redis` 请求。正常验收应看到 `valid=true`、`renewed=true`、`renewalStatus=RENEWED`，并且返回的 `expiresAt` 晚于 fixture 的原过期时间。普通 `/token/create` 后立即验证应为 `renewalStatus=NOT_NEEDED`；撤销后再次验证应为 `valid=false`，且不发生续期。MySQL 只需把 `backend` 改为 `mysql` 重复同样检查。
+
+续期 fixture API 只负责准备测试数据，不写入 raw/summary；正式 runner 仍按“每五个请求中的第五个使用续期池”执行，并把续期请求数、成功率、失败率和续期 P99 单独记录。
+
 ## 6. 结果查看与解释
 
 实验成功后：
@@ -168,6 +186,8 @@ Invoke-RestMethod http://127.0.0.1:8081/api/explorer/overview
 这里的“Redis 可能不如 MySQL”并不表示实验设计相反。当前实验测量的是完整业务链路，而不是单独比较 Redis 命令和 MySQL SQL。MySQL 的索引、Buffer Pool 和连接池可能让同机点查很快；Redis 则会受到 Java/HTTP 调度、多个命令和本机资源竞争影响。答辩时可以进一步说明，Redis 更容易在独立数据库服务、纯 KV 读写、TTL/计数器/限流、多个客户端高并发和批量/流水线场景中拉开差距。
 
 如果需要说明系统行为，可以点击顶部“操作日志”，展示刚刚进行过的 API 演示和实验操作，以及按日期筛选的效果。
+
+正式续期验收批次可使用缩小但能拉开并发差异的配置：仅选择 `verify`，并发 `800、1000、1500、2000`，每档请求 `5,000`，重复 `3` 次，Token 池 `50,000`，真实验证预热 `5,000`，续期比例 `20%`，续期池剩余 TTL `600 s`。验收时应同时检查 `renewal_rate≈0.20`、续期失败率、`renewal_p99_ms` 以及总 QPS/P99，不应只看一个胜负数字。
 
 ## 7. 停止本项目服务
 
@@ -195,4 +215,5 @@ Stop-Process -Id <Redis_PID> -Force
 - [结果数据字典](RESULT_DATA_DICTIONARY.md)
 - [联调与冒烟报告](SMOKE_TEST_REPORT.md)
 - [实验设计](EXPERIMENT_DESIGN.md)
+- [滑动续期实测报告](TEST_REPORT_SLIDING_RENEWAL.md)
 - [升级日志](../UPGRADE_CHANGELOG.md)

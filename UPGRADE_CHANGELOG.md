@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 项目阶段：v2.1 真实业务接口 + 本机实验执行器 + 前端联调与缩小规模正式压测完成阶段
+- 项目阶段：v2.2 真实业务接口 + 本机实验执行器 + 滑动会话续期 + 前端联调与正式压测完成阶段
 - 生产业务代码：前端工作台、MySQL schema、Java 双后端业务链路、健康诊断、实验生命周期 API 和 Python 双层结果执行器已落地；已完成一批可复核的缩小规模正式压测，未运行原计划更重的默认大实验
 - 当前原型：`frontend/design-preview.html`
 - 当前正式页面：`frontend/src/App.vue`、实验控制台、数据库 Explorer、API Console、健康诊断和样式系统
@@ -908,6 +908,86 @@
 - `/api/health/ready`：HTTP 200，Java、MySQL、Redis 均为 `UP`。
 - 定向实验状态：`succeeded`，`28` 条 raw、`8` 条 summary，错误列表为空。
 
+### CHG-AUTH-034：在完整 Token 验证链路中加入条件滑动续期
+
+- 日期：2026-12-22
+- 需求来源：用户确认继续沿用当前登录认证业务，不新增第二种展示模式；但需要在完整认证链路中真实体现 Redis 在高并发、内存 KV 和 TTL 续期场景下的优势。
+- 本轮目标：让“普通验证”和“临近过期续期”共存于同一 `verify` 入口，保留 HMAC、Token hash、后端查询、撤销/过期判断等生产链路；通过真实续期写入而不是视觉占位或改写结果来观察两种后端差异。
+
+#### 1. 为什么原来的 verify 链路不足以说明 TTL 优势
+
+原来的 `verify` 主要是“验签后按唯一 Token hash 查询并返回”，Redis 和 MySQL 在存储层都接近一次点查。即使 Redis 数据在内存中，完整请求仍然要支付 HMAC、SHA-256、HTTP、Java 线程调度、连接池和 JSON 反序列化成本；本机 MySQL 又可能受益于唯一索引和 Buffer Pool，因此继续盲目扩大请求数或 Token 池并不能稳定改变胜负。
+
+本轮选择真实登录会话中常见的滑动续期：活跃用户接近空闲 TTL 时延长会话，不活跃用户仍然自然过期。这样同一条认证请求有 80% 普通验证、20% 条件续期，既没有绕过安全链路，也把 Redis 的 TTL 更新能力纳入了可审计的正式工作负载。
+
+#### 2. 具体策略和安全边界
+
+- 空闲会话 TTL：`7200 s`；续期阈值：剩余 TTL `<=20%`，即 `1440 s`；绝对生命周期：`86400 s`；
+- 正式工作负载：80% 普通验证 + 20% 临近过期续期验证；runner 固定每五个请求中的第五个使用续期池；
+- 续期过期时间：`min(now + 7200 s, issuedAt + 86400 s)`，不会通过续期突破绝对生命周期；
+- 无效签名、已撤销、已过期和达到绝对生命周期上限的 Token 不续期；
+- 续期写入失败只记录 `RENEWAL_FAILED`，有效认证仍返回 `valid=true`，防止把存储写入失败误判为登录失败；
+- Redis 使用 `SET ... XX` 只更新已有会话 Key，并刷新用户会话索引和 TTL；
+- MySQL 使用 `revoked_at IS NULL` 与 `expires_at > CURRENT_TIMESTAMP(3)` 条件更新，复用 `tb_login_session.last_seen_at`，不新增业务表；
+- 续期 fixture、Token 创建预热和真实验证预热均不进入正式 QPS、P99、错误率或正式样本数。
+
+#### 3. 文件级变更清单
+
+Java 服务：
+
+- `java-server/src/main/java/com/example/tokenbench/store/SessionRecord.java`：增加可空 `lastSeenAt`，兼容旧 Redis JSON；
+- `java-server/src/main/java/com/example/tokenbench/store/TokenStore.java`：增加 `renew(...)` 条件写入契约；
+- `java-server/src/main/java/com/example/tokenbench/service/TokenService.java`：集中实现阈值、绝对生命周期、续期状态和续期耗时；
+- `java-server/src/main/java/com/example/tokenbench/store/MysqlTokenStore.java`：读取 `last_seen_at`，增加条件 `UPDATE`；
+- `java-server/src/main/java/com/example/tokenbench/store/RedisTokenStore.java`：使用 `SET XX` 更新 JSON、TTL 和用户索引；
+- `java-server/src/main/java/com/example/tokenbench/controller/BenchmarkController.java`：增加 `POST /api/benchmark/session/prepare-renewal` setup 接口；
+- `java-server/src/main/java/com/example/tokenbench/controller/TokenController.java`、`AuthController.java`：暴露 `renewed`、`renewalStatus`、`renewalMs` 等响应字段；
+- `java-server/src/main/java/com/example/tokenbench/service/ExperimentService.java`：注入续期策略、归一化配置、持久化五个 raw 续期字段；
+- `java-server/src/main/resources/application.yml`：加入 `session-max-lifetime-seconds=86400` 和 `renewal-threshold-ratio=0.20`；
+- `java-server/src/test/java/com/example/tokenbench/service/TokenServiceTest.java`、`store/TokenStoreRenewalTest.java`、`controller/BenchmarkControllerTest.java`：覆盖策略边界、适配器条件写入和 fixture API 契约。
+
+数据库和压测：
+
+- `database/mysql/001_schema.sql`：新建环境时直接包含五个续期结果字段；
+- `database/mysql/002_sliding_session_renewal.sql`：为已有 `tb_benchmark_result` 幂等补充 `renewal_requests`、`renewal_success_requests`、`renewal_failed_requests`、`renewal_rate`、`renewal_p99_ms`；
+- `python-loadtest/runner.py`：增加续期 fixture、固定 80/20 调度、renewal P99、summary 中位数/最大失败率和 manifest 续期配置；
+- `python-loadtest/test_runner.py`：验证每五个请求的确定性续期位置和 summary 字段；
+
+前端和文档：
+
+- `frontend/src/components/LabPage.vue`：展示续期比例、续期池 TTL、空闲 TTL、绝对生命周期和验证预热配置；
+- `frontend/src/components/ComparisonCharts.vue`：增加会话续期表现卡，展示触发率、成功率、失败率和续期 P99；
+- `frontend/src/App.vue`、`OverviewPage.vue`、`frontend/src/data/previewData.js`、`frontend/src/style.css`：同步最新结果注释、预览配置和布局样式；
+- `README.md`、`docs/EXPERIMENT_DESIGN.md`、`docs/DEMO_RUNBOOK.md`、`docs/RESULT_DATA_DICTIONARY.md`：补充 v2.2 口径、接口、字段和复现步骤；
+- `docs/TEST_REPORT_SLIDING_RENEWAL.md`：记录本轮实测环境、验收检查、正式结果和解释边界。
+
+#### 4. 本机正式实验记录
+
+- runId：`run_20261222_165354_0ac4aa`；
+- 操作：仅 `verify`；并发：`800、1000、1500、2000`；每档 `5000` 请求；重复 `3` 次；
+- 每后端 Token 池 `50000`，真实验证预热 `5000`，续期池剩余 TTL `600 s`，续期比例 `20%`；
+- 后端按 `alternating-per-repeat` 调度，正式请求 `120000`，续期请求 `24000`；
+- raw `28` 行：`warmup 2`、`warmup_verify 2`、`formal 24`；summary `8` 行；
+- 当前批次 MySQL `tb_benchmark_result` 已核对 `28` 行，其中续期请求 `24000`、成功 `24000`、失败 `0`；
+- 四个档位 Redis/MySQL 总 QPS 比例分别为 `1.108×、1.115×、1.084×、1.087×`；两边正式错误率均为 `0`；
+- MySQL/Redis 续期 P99（ms）分别为：`800: 73.653/49.646`、`1000: 49.306/44.292`、`1500: 49.645/42.707`、`2000: 72.137/58.292`；
+- 普通 fixture 验收：两后端均 `valid=true + NOT_NEEDED`；临近过期 fixture 均 `valid=true + RENEWED`；撤销后均 `valid=false`，不再续期。
+
+#### 5. 验证命令和结果
+
+- `D:\apache-maven\bin\mvn.cmd -q -Dmaven.repo.local=D:\maven-repository-tokenbench test`：通过；
+- `python -m unittest discover -s python-loadtest -p "test_*.py" -v`：通过；
+- `python -m py_compile python-loadtest/runner.py python-loadtest/test_runner.py`：通过；
+- `npm.cmd run build`：通过，Vite 21 个模块转换成功；
+- `git diff --check`：通过；
+- `GET /api/health/ready`：HTTP 200，状态 `UP`；
+- 本地 MySQL migration 已执行并确认五个续期字段存在；
+- Redis、Java API 和 Vite 前端保持运行，便于继续现场测试；没有提交密码、Token 明文或本机配置文件。
+
+#### 6. 已知边界和答辩口径
+
+这次升级证明的是“在原有完整登录认证链路中加入真实滑动续期后，Redis 的吞吐和续期尾延迟在本机正式批次领先”。它不证明 Redis 在所有 `verify` 档位都天然领先，也不把 Redis 当成 MySQL 的替代品。若某个档位整体 P99 接近甚至 MySQL 略优，应分别查看总链路 P99、续期 P99、QPS 和失败率；共同的验签与 HTTP 成本可能掩盖存储层差距，这正是本实验需要解释的边界。
+
 ## 下一步门禁
 
-视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测、项目操作日志和多维结果展示已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。
+视觉方案、Vue 壳层、v2.1 后端基础、真实联调、登录认证三阶段实验、项目操作日志、多维结果展示和 v2.2 滑动续期升级已完成。后续如果继续扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.2 正式统计。

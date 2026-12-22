@@ -1,4 +1,4 @@
-# TokenBench v2.1：登录会话存储性能实验台
+# TokenBench v2.2：登录会话存储性能实验台
 
 这是高级数据库课程期末大作业工程。项目用同一套 Java 业务链路，对比 MySQL 与 Redis 在登录会话 Token 场景下的存储、查询和安全校验能力。
 
@@ -6,18 +6,20 @@
 
 ## 当前实现边界
 
-当前 v2.1 已完成可联调的业务与实验基础：
+当前 v2.2 已完成可联调的业务与实验基础，并在完整认证链路中加入条件滑动续期：
 
 - MySQL 正式数据库：`nosql_token_bench`；正式表统一使用 `tb_` 前缀；
 - Java 同时注册 MySQL 与 Redis 存储，通过请求参数 `backend=mysql|redis` 选择，不需要重启服务；
 - Token 验证顺序固定为：HMAC 验签 → SHA-256 hash → 选定后端查询 → 撤销/过期判断；
 - Redis 会话 Key 使用 `ntb:v2:session:{tokenHash}`，TTL 默认 7200 秒；
+- 有效且临近空闲 TTL 的会话按策略滑动续期：80% 普通验证、20% 续期验证；续期受 24 小时绝对生命周期限制，失败不会把有效认证改判为失败；
+- Redis 使用 `SET ... XX` 更新已有会话并刷新 TTL，MySQL 使用带撤销/过期条件的更新并复用 `tb_login_session.last_seen_at`；
 - 压测结果契约切换为 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json`，旧 `bench_result.csv` 仅保留为 legacy；
 - Java 已补齐会话、验证码、限流、审计、健康诊断、Explorer 和实验生命周期 API；
 - `python-loadtest/runner.py` 已支持统一登录认证阶段压测：`verify`、`rate_limit`、`code_verify`，并支持预热排除、并发执行、P95/P99/错误率/超时数、raw/summary/manifest 三层产物；
 - 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有正式结果文件时显示 `LIVE DATA`，没有正式结果时显示明确的 READY 空状态，不再使用旧批次或随机数据充当当前基线。
 
-完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
+完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md)、[滑动续期实施计划](docs/superpowers/plans/2026-12-22-sliding-session-renewal-plan.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[滑动续期实测报告](docs/TEST_REPORT_SLIDING_RENEWAL.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
 
 ## 目录结构
 
@@ -32,7 +34,7 @@
 │       │   ├── service/               Token 安全校验链路
 │       │   └── store/                 MySQL/Redis 存储抽象与路由
 │       └── resources/application.yml  本机服务配置
-├── python-loadtest/                   v2.1 runner、结果文件与旧脚本兼容目录
+├── python-loadtest/                   v2.2 runner、结果文件与旧脚本兼容目录
 ├── tools/seed_data.py                 通过 HTTP 注入会话样本
 ├── frontend/                          Vue3 + Vite 工作台
 └── docs/                              设计计划和实验说明
@@ -120,7 +122,7 @@ python tools/seed_data.py --base-url http://127.0.0.1:8080 --users 5000
 
 脚本只调用 Java HTTP API，不直连数据库；结果写入 `tools/seed_manifest.json`。如果只需要一小批样本，可使用 `--users 100`。
 
-## v2.1 后端接口约定
+## v2.2 后端接口约定
 
 创建会话：
 
@@ -137,7 +139,17 @@ curl -X POST "http://localhost:8080/token/verify?backend=redis" \
   -d '{"token":"<创建接口返回的 token>"}'
 ```
 
-验证响应会包含 `valid`、`backend`、`userId`、`sessionId`、`expiresAt` 和 `verificationMs`。无效签名在访问存储前直接返回，保证 MySQL 与 Redis 的正式压测都走同一安全链路。
+验证响应会包含 `valid`、`backend`、`userId`、`sessionId`、`expiresAt`、`verificationMs`、`renewalMs`、`renewed` 和 `renewalStatus`。无效签名在访问存储前直接返回，保证 MySQL 与 Redis 的正式压测都走同一安全链路。
+
+准备临近过期的压测会话：
+
+```bash
+curl -X POST "http://localhost:8081/api/benchmark/session/prepare-renewal" \
+  -H "Content-Type: application/json" \
+  -d '{"backend":"redis","userId":10001,"device":"bench-renewal","count":2,"remainingTtlSeconds":600}'
+```
+
+该接口只用于本机压测 setup，不进入 `bench_raw.csv`。正式 `verify` 请求仍然先验签，再查后端；每五个请求中的第五个使用临近过期会话，续期只在剩余 TTL 不超过 20% 且未达到 24 小时绝对生命周期时发生。
 
 现场业务接口统一位于 `/api/auth`：
 
@@ -154,12 +166,13 @@ curl -X POST "http://localhost:8080/token/verify?backend=redis" \
 
 ## 压测结果契约
 
-v2.1 约定如下：
+v2.2 约定如下：
 
 - `bench_raw.csv`：每个后端、操作、并发档位和重复批次的原始统计；
 - `bench_summary.csv`：排除 warmup 后按正式规则汇总的统计；
 - `bench_manifest.json`：运行参数、机器信息、时间、样本范围和结果文件校验信息；
 - `runs/`：单次实验日志和异常记录。
+- `bench_raw.csv` 额外记录 `renewal_requests`、`renewal_success_requests`、`renewal_failed_requests`、`renewal_rate` 和 `renewal_p99_ms`；`bench_summary.csv` 对这些字段按正式重复计算中位数/最大失败率。
 
 本机演示默认实验参数为：正式阶段 `verify, rate_limit, code_verify`，并发 `[10, 50, 100, 200, 400, 600, 800, 1000]`，每档 2,000 个正式请求，2 次重复，每个后端 50,000 个 Token 预热和 5,000 个真实 Token 验证预热；两类预热都保留原始记录但不计入正式统计，正式阶段按重复序号交替执行 MySQL 与 Redis。验证码固定使用本地测试码 `123456`，每次重复重置使用状态和 300 秒 TTL，不把生成验证码计入压测。增加 800 和 1000 并发用于观察高并发拐点；如本机出现明显超时，可在前端取消对应档位。实验执行器一次只允许运行一批实验。
 
@@ -172,7 +185,7 @@ java -jar target/token-bench-1.0.0.jar --server.port=8081
 
 前端配置好参数后直接点击“启动真实实验”，不需要手动切换 MySQL/Redis 或编辑配置重启。当前默认值已经按本机可稳定演示的规模设置为每档 `2,000` 个正式请求、`2` 次重复、`50,000` 个 Token 池和 `5,000` 次真实验证预热；如果机器负载偏高，可在前端继续降低请求数、预热数量或并发档位。
 
-现有 `python-loadtest/bench.py` 和 `bench_result.csv` 是旧版本兼容资产，不作为 v2.1 正式入口。
+现有 `python-loadtest/bench.py` 和 `bench_result.csv` 是旧版本兼容资产，不作为 v2.2 正式入口。
 
 ## 前端
 
