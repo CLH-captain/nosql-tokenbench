@@ -136,8 +136,29 @@ def number(value: float) -> float:
     return round(float(value), 3)
 
 
+def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
+                                 scene_prefix: str, count: int, code: str,
+                                 ttl_seconds: int, timeout_ms: int) -> None:
+    ok, data, _, _ = post_json(
+        base_url + "/api/benchmark/verification/prepare",
+        {
+            "backend": backend,
+            "userId": user_id,
+            "scenePrefix": scene_prefix,
+            "count": count,
+            "code": code,
+            "ttlSeconds": ttl_seconds,
+        },
+        timeout_ms,
+    )
+    if not ok:
+        raise RuntimeError(f"验证码固定测试池准备失败：{backend} / {data}")
+
+
 def run_requests(base_url: str, backend: str, operation: str, total: int, concurrency: int,
-                 timeout_ms: int, token_pool: list[str], collect_tokens: bool) -> tuple[dict[str, Any], list[str]]:
+                 timeout_ms: int, token_pool: list[str], collect_tokens: bool,
+                 rate_key: str = "", verification_prefix: str = "",
+                 verification_code: str = "123456", verification_user_id: int = 10001) -> tuple[dict[str, Any], list[str]]:
     latencies: list[float] = []
     new_tokens: list[str] = []
     errors = 0
@@ -145,7 +166,7 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
     started = time.perf_counter()
     safe_concurrency = max(1, min(concurrency, 5000))
 
-    def one() -> tuple[bool, dict[str, Any], float, bool]:
+    def one(request_index: int) -> tuple[bool, dict[str, Any], float, bool]:
         if operation == "create":
             url = base_url + "/token/create?" + urlencode({
                 "backend": backend,
@@ -153,10 +174,29 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
                 "device": "bench-runner",
             })
             payload = {}
-        else:
+        elif operation == "verify":
             token = random.choice(token_pool) if token_pool else ""
             url = base_url + "/token/verify?" + urlencode({"backend": backend})
             payload = {"token": token}
+        elif operation == "rate_limit":
+            url = base_url + "/api/benchmark/rate-limit/check"
+            payload = {
+                "backend": backend,
+                "subjectKey": rate_key or f"bench-{backend}-user",
+                "route": "session/verify",
+                "limit": 1_000_000,
+                "windowSeconds": 60,
+            }
+        elif operation == "code_verify":
+            url = base_url + "/api/benchmark/verification/verify"
+            payload = {
+                "backend": backend,
+                "userId": verification_user_id,
+                "scene": f"{verification_prefix}{request_index + 1:06d}",
+                "code": verification_code,
+            }
+        else:
+            raise ValueError(f"不支持的 benchmark operation：{operation}")
         return post_json(url, payload, timeout_ms)
 
     # 分批提交 future，避免 500 并发 × 大请求数一次性占满内存。
@@ -165,7 +205,7 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
     with ThreadPoolExecutor(max_workers=safe_concurrency, thread_name_prefix="tb-load") as pool:
         while completed < total:
             count = min(batch_size, total - completed)
-            futures = [pool.submit(one) for _ in range(count)]
+            futures = [pool.submit(one, completed + index) for index in range(count)]
             for future in as_completed(futures):
                 ok, data, latency, timed_out = future.result()
                 latencies.append(latency)
@@ -261,13 +301,16 @@ def run(config: dict[str, Any]) -> None:
     summary_path = Path(config["summaryPath"])
     manifest_path = Path(config["manifestPath"])
     base_url = str(config["baseUrl"]).rstrip("/")
-    operations = [str(item) for item in config.get("operations", ["create", "verify"])]
+    operations = [str(item) for item in config.get("operations", ["verify", "rate_limit", "code_verify"])]
     backends = [str(item) for item in config.get("backends", ["mysql", "redis"])]
-    concurrency_levels = [int(item) for item in config.get("concurrency", [1, 10, 50, 100, 200, 500])]
-    requests_per_level = int(config.get("requestsPerLevel", 10_000))
-    repetitions = int(config.get("repetitions", 3))
+    concurrency_levels = [int(item) for item in config.get("concurrency", [10, 50, 100, 200, 400, 600])]
+    requests_per_level = int(config.get("requestsPerLevel", 2_000))
+    repetitions = int(config.get("repetitions", 2))
     warmup_tokens = int(config.get("warmupTokens", 5_000))
     timeout_ms = int(config.get("timeoutMs", 10_000))
+    verification_user_id = int(config.get("verificationFixtureUserId", 10001))
+    verification_code = str(config.get("verificationFixtureCode", "123456"))
+    verification_ttl_seconds = int(config.get("verificationFixtureTtlSeconds", 300))
     started_at = now_iso()
     rows: list[dict[str, Any]] = []
     total_steps = max(1, len(backends) * (1 + len(operations) * len(concurrency_levels) * repetitions))
@@ -293,9 +336,21 @@ def run(config: dict[str, Any]) -> None:
                                   int(completed_steps * 100 / total_steps),
                                   f"{backend} / {operation} / 并发 {concurrency} / 第 {repeat_index} 次",
                                   totalSteps=total_steps)
+                    verification_prefix = ""
+                    if operation == "code_verify":
+                        verification_prefix = f"b{run_id[-8:]}_{backend[0]}_{concurrency}_"
+                        prepare_verification_fixture(
+                            base_url, backend, verification_user_id, verification_prefix,
+                            requests_per_level, verification_code,
+                            verification_ttl_seconds, timeout_ms)
+                    rate_key = f"bench:{run_id[-8:]}:{backend}:{operation}:{concurrency}:{repeat_index}"
                     result, created = run_requests(
                         base_url, backend, operation, requests_per_level, concurrency,
-                        timeout_ms, token_pool, operation == "create")
+                        timeout_ms, token_pool, operation == "create",
+                        rate_key=rate_key,
+                        verification_prefix=verification_prefix,
+                        verification_code=verification_code,
+                        verification_user_id=verification_user_id)
                     if created:
                         token_pool.extend(created)
                     rows.append(raw_row(run_id, started_at, backend, operation, concurrency,
@@ -319,6 +374,9 @@ def run(config: dict[str, Any]) -> None:
         "requestsPerLevel": requests_per_level,
         "repetitions": repetitions,
         "warmupTokens": warmup_tokens,
+        "verificationFixtureUserId": verification_user_id,
+        "verificationFixtureCode": verification_code,
+        "verificationFixtureTtlSeconds": verification_ttl_seconds,
         "excludeWarmup": bool(config.get("excludeWarmup", True)),
         "rawPath": str(raw_path),
         "summaryPath": str(summary_path),

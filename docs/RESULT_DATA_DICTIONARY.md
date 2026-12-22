@@ -29,7 +29,7 @@ Overview、Explorer、正式报告
 | `run_id` | string | Java 创建的实验批次标识 |
 | `started_at` | datetime | 该统计批次开始时间，带时区 |
 | `backend` | enum | `mysql` 或 `redis` |
-| `operation` | enum | `create` 或 `verify` |
+| `operation` | enum | formal 使用 `verify`、`rate_limit` 或 `code_verify`；warmup 使用真实的 `create` |
 | `concurrency` | int | 该批次使用的并发 worker 数 |
 | `repeat_index` | int | 正式重复序号；预热行使用 `0` |
 | `phase` | enum | `warmup` 或 `formal` |
@@ -46,14 +46,17 @@ Overview、Explorer、正式报告
 | `errors` | int | 失败、HTTP 错误或响应解析错误数 |
 | `error_rate` | decimal | `errors / total_requests` |
 | `timeout_count` | int | 客户端超时或连接超时数 |
-| `token_pool_size` | int | 当前可用于 verify 的 Token 池规模 |
+| `token_pool_size` | int | 当前可用于 `verify` 的 Token 池规模；其他阶段记录当时的池规模 |
 | `client_host` | string | 压测客户端机器名 |
 
 ### 2.1 阶段规则
 
-- `warmup` 必须保留，便于说明连接建立、JVM 和缓存进入稳定状态的过程；
+- `warmup` 必须保留，便于说明连接建立、JVM 和缓存进入稳定状态的过程；当前 warmup 使用 `create` 操作准备 Token 池；
 - `formal` 才能进入 `bench_summary.csv`；
-- 预热请求可以写入 MySQL 和 Redis，因为它们的目的就是准备真实数据；
+- 预热请求可以写入 MySQL 和 Redis，因为它们的目的就是准备真实数据；会话创建不属于当前正式阶段；
+- 当前正式阶段为 `verify`、`rate_limit` 和 `code_verify`；
+- `code_verify` 的固定验证码内容为本机配置中的 `123456`，每次重复只重置使用状态和 TTL，不重新生成内容；
+- 限流和验证码的准备接口属于 setup，不计入 formal 请求耗时；
 - 预热请求不能进入 QPS、延迟中位数、错误率和正式样本数的汇总；
 - 如果 formal 有任何错误，summary 的 `success` 必须为 `false`，不能只看平均 QPS。
 
@@ -65,7 +68,7 @@ summary 按 `run_id + backend + operation + concurrency` 生成一行，使用�
 |---|---|---|
 | `run_id` | string | 实验批次标识 |
 | `backend` | enum | `mysql` 或 `redis` |
-| `operation` | enum | `create` 或 `verify` |
+| `operation` | enum | `verify`、`rate_limit` 或 `code_verify`；旧 `create` 不进入正式 summary |
 | `concurrency` | int | 并发档位 |
 | `repetitions` | int | 参与汇总的 formal 重复次数 |
 | `qps_median` | decimal | 重复批次 QPS 的中位数 |
@@ -100,6 +103,9 @@ manifest 是一次实验的审计入口，当前字段如下：
 | `repetitions` | 每个组合的正式重复次数 |
 | `warmupTokens` | 每个后端的预热 Token 数 |
 | `excludeWarmup` | 是否排除 warmup，正式实验必须为 `true` |
+| `verificationFixtureUserId` | 验证码固定测试用户，当前为 `10001` |
+| `verificationFixtureCode` | 验证码固定测试码，当前为 `123456` |
+| `verificationFixtureTtlSeconds` | 验证码固定测试池 TTL，当前为 `300` 秒 |
 | `rawPath` / `summaryPath` | 结果文件路径 |
 | `rawRows` / `summaryRows` | 文件行数，不含 CSV 表头 |
 | `errors` | runner 级错误列表 |
@@ -123,6 +129,13 @@ body: {}
 
 POST /token/verify?backend=mysql|redis
 body: {"token":"..."}
+
+POST /api/benchmark/rate-limit/check
+body: {"backend":"mysql|redis", "subjectKey":"...", "route":"session/verify", "limit":1000000, "windowSeconds":60}
+
+POST /api/benchmark/verification/prepare
+POST /api/benchmark/verification/verify
+body: {"backend":"mysql|redis", "userId":10001, "scene":"...", "code":"123456"}
 ```
 
 `backend` 必须是 query parameter，因为 Java Controller 从请求参数读取它；不能只放在 JSON body。runner 已按该契约发送，正式批次也用 MySQL 会话行数和 Redis Key 数量进行了交叉验证。
@@ -134,7 +147,7 @@ body: {"token":"..."}
 1. manifest 的状态为 `succeeded` 且 `errors` 为空；
 2. raw 同时包含 warmup 和 formal，summary 只包含 formal；
 3. formal 的 `error_rate`、`timeout_count` 和 `errors` 都为零，或报告中明确解释非零值；
-4. `summaryRows = 后端数 × 操作数 × 并发档位数`；
+4. `summaryRows = 后端数 × 3 个正式阶段 × 并发档位数`；当前批次为 `2 × 3 × 6 = 36`；
 5. MySQL `tb_benchmark_result` 行数与 raw 数据行数一致；
 6. backend 标签和数据库/Redis 实际数据落点一致；
 7. 报告明确写出本机、持久化设置、Java 入口和实验规模。

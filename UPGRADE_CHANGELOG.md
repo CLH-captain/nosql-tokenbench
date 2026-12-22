@@ -612,6 +612,67 @@
 - 范围边界：本条只调整可读性和布局，不修改压测请求、统计口径、数据库结构或 Redis/MySQL 结果。
 - 验证：`npm run build` 通过；前端开发地址 `http://127.0.0.1:5175/` 返回 `200`。
 
+### CHG-BENCH-029：将最终压测收敛为统一登录认证阶段实验
+
+- 日期：2026-12-22
+- 来源：用户确认不再保留“完整认证链路基线”和“Token 热路径认证”两套展示方式，要求在现有登录认证业务中拆分阶段，对比出 Redis 在真实高频环节的优势；验证码内容固定在本地测试池中，整套系统一次完成。
+- 设计结论：本轮不再追加新的实验模式，也不保留旧版 `create`/`verify` 正式基线。一次实验固定覆盖 `verify`、`rate_limit`、`code_verify` 三个阶段；会话创建只做预热，不进入正式统计。
+
+#### 1. 后端阶段接口
+
+- 新增 `java-server/src/main/java/com/example/tokenbench/controller/BenchmarkController.java`，提供正式 runner 使用的三个接口组：
+  - `POST /api/benchmark/rate-limit/check`：调用固定窗口限流服务；
+  - `POST /api/benchmark/verification/prepare`：准备固定验证码 scene 池、使用状态和 TTL；
+  - `POST /api/benchmark/verification/verify`：执行验证码 hash 比较和一次性消费。
+- benchmark 阶段接口刻意不写入逐请求审计日志。原因是逐请求审计会把额外 MySQL 写入混进被测路径，改变 Redis/MySQL 的比较对象；用户手动演示和实验生命周期仍通过项目操作日志记录。
+- `RateLimitService` 的两条存储路径保持业务语义一致：Redis 使用 `INCR`，首次计数设置 `EXPIRE`；MySQL 使用 `INSERT ... ON DUPLICATE KEY UPDATE` 后查询窗口计数。
+- `VerificationCodeService` 新增 `prepareBenchmarkCodes(...)`：
+  - 默认固定测试码为 `123456`，只保存 SHA-256 hash；
+  - 每次正式重复前删除/清理当前前缀的旧记录，重新设置同一 hash 和新的 TTL；
+  - Redis 重新写入带 TTL 的 String Key；MySQL 批量插入带 `expires_at` 的记录；
+  - 不在正式请求内生成随机验证码，避免把生成成本混进对比。
+
+#### 2. runner 统计口径
+
+- `python-loadtest/runner.py` 新增三个正式 operation 的请求构造：
+  - `verify`：`/token/verify?backend=...`，从预热 Token 池取 Token；
+  - `rate_limit`：调用 benchmark 限流接口，为每组组合使用独立逻辑 key；
+  - `code_verify`：先准备固定验证码池，再使用唯一 scene 逐个消费验证码。
+- runner 默认 operation 从旧的 `create,verify` 改为 `verify,rate_limit,code_verify`；保留 `create` 分支只用于兼容旧配置和 Token 预热。
+- 每个后端默认预热 `5,000` 个 Token，预热真实调用 `/token/create`，但只写入 `phase=warmup` 的 raw 行；summary 只接收 formal 行。
+- 默认并发从 `[1,10,50,100,200,500]` 收敛为 `[10,50,100,200,400,600]`，每档 `2,000` 请求，重复 `2` 次，客户端超时 `10,000 ms`。
+- manifest 增加 `verificationFixtureUserId`、`verificationFixtureCode` 和 `verificationFixtureTtlSeconds`，让固定验证码池可审计、可复现。
+
+#### 3. 最终正式批次
+
+- runId：`run_20261222_105632_cf3a91`；执行时间：`2026-12-22 10:56:32` 至 `10:57:47`，UTC+8。
+- 配置：MySQL + Redis；阶段 `verify,rate_limit,code_verify`；并发 `10,50,100,200,400,600`；每档每次 `2,000` 请求；重复 `2` 次；每后端预热 `5,000` Token；固定验证码用户 `10001`、内容 `123456`、TTL `300` 秒。
+- 统计量：`144,000` 条正式 HTTP 请求；`10,000` 条预热请求；`bench_raw.csv` 74 行，其中 72 条 formal + 2 条 warmup；`bench_summary.csv` 36 行。
+- 结果：manifest `status=succeeded`，`errors=[]`；36 个正式组合错误率均为 0；`tb_benchmark_result` 与 raw 行数一致。
+- 结果摘要：
+  - `rate_limit`：Redis 六档全部领先，QPS 为 MySQL 的约 `4.69～6.16` 倍；并发 600 为 Redis `4022.994`、MySQL `816.261`，P99 为 `33.158 ms` 对 `1856.134 ms`；
+  - `code_verify`：Redis 六档全部领先；并发 600 为 Redis `4039.048`、MySQL `3543.104`；
+  - `verify`：Redis 六档中的五档领先；并发 400 MySQL `3409.209`、Redis `3282.485`，保留为真实小幅反转点。
+- 解释：限流和验证码属于 Redis 擅长的原子计数、TTL、内存 Key 和短生命周期数据；完整 verify 仍包含 HMAC、hash、HTTP、Java 调度和后端查询，因此存储差异会被共同成本摊平，不能把 Redis 描述为任何环境都必然更快。
+
+#### 4. 前端结果口径
+
+- `frontend/src/App.vue` 只接受 `verify`、`rate_limit`、`code_verify` 三个正式阶段；旧的 create-only 或无支持阶段的结果会被忽略。
+- 总览 KPI 默认聚焦 `rate_limit` 的最高并发档位，并根据真实 summary 动态计算 QPS 胜者、P99 胜者、倍率和错误率；不再写死 MySQL/Redis 的胜负文案。
+- `OverviewPage.vue`、`ThroughputChart.vue`、`ComparisonCharts.vue` 改为统一登录认证阶段文案；无正式结果时显示 READY 空状态，不调用旧批次或随机预览曲线；有结果时显示 LIVE DATA。
+- 业务场景图表现在支持 Token 验证、登录限流、验证码校验；QPS 倍率低于 `1.00` 时保留 MySQL 领先的真实结果，避免通过视觉缩放掩盖差异。
+- `LabPage.vue` 默认勾选三个阶段，明确说明会话创建只做预热、验证码固定池每轮重置且不把准备动作计入正式统计。
+- `previewData.js` 同步清理旧 create/verify 和“待接入真实 API”文案；`baselineRows` 置空，避免旧批次继续充当当前基线；页面配置卡片改为最终阶段和默认参数。
+
+#### 5. 文档和验证
+
+- 重写 `docs/EXPERIMENT_DESIGN.md`：明确统一实验范围、三阶段接口、固定验证码池、warmup/formal 规则、指标定义、前端展示和结果边界。
+- 重写 `docs/FORMAL_BENCHMARK_REPORT.md`：记录最终 runId、环境、144,000 条正式请求、36 条 summary、三阶段完整 QPS/P99 表格和 Redis/MySQL 差异解释。
+- 更新 `docs/RESULT_DATA_DICTIONARY.md`：补充正式 operation 枚举、固定验证码 manifest 字段、benchmark 接口和 36 条 summary 行数检查规则。
+- 更新 `docs/DEMO_RUNBOOK.md`：现场默认操作改为三个认证阶段，并补充 READY/LIVE DATA、固定验证码和图表讲解顺序。
+- 更新 `README.md`：统一入口、默认参数、正式阶段和结果解释不再引用旧 create 正式基线。
+- 已验证：`npm run build` 通过；`python -m py_compile runner.py` 通过；Java `mvn test` 4/4 通过；`/api/health/ready` 返回 `UP`；`/api/bench/results` 返回 36 条正式 summary；前端 `http://127.0.0.1:5175/` 返回 HTTP 200。
+
 ## 下一步门禁
 
 视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测、项目操作日志和多维结果展示已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

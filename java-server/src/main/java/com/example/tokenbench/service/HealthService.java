@@ -120,9 +120,19 @@ public class HealthService {
     private Map<String, Object> probeResultDirectory() {
         Path path = resolve(rawPath).getParent();
         boolean exists = path != null && Files.isDirectory(path);
-        boolean writable = exists && Files.isWritable(path);
+        boolean writable = exists && canWriteDirectory(path);
         return probe(exists && writable ? "UP" : "DEGRADED", 0.0,
                 Map.of("path", path == null ? "" : path.toString(), "exists", exists, "writable", writable));
+    }
+
+    private boolean canWriteDirectory(Path path) {
+        try {
+            Path probe = Files.createTempFile(path, ".tokenbench-health-", ".tmp");
+            Files.deleteIfExists(probe);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private Map<String, Object> probeRunner() {

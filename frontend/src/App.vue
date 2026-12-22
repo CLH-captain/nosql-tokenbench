@@ -18,30 +18,47 @@ const liveData = ref({ ...overviewPreview, live: false })
 const healthState = ref(null)
 const liveRows = ref([])
 const chartRows = computed(() => liveRows.value.length ? liveRows.value : baselineRows)
+const supportedStages = ['verify', 'rate_limit', 'code_verify']
+
+function stageLabel(operation) {
+  return {
+    verify: 'Token 验证',
+    rate_limit: '登录限流',
+    code_verify: '验证码校验'
+  }[operation] || operation
+}
 
 let clockTimer
 let metricTimer
 
 function applyLiveResults(result) {
   if (!result?.exists || !Array.isArray(result.rows) || !result.rows.length) return
-  liveRows.value = result.rows
-  const verifyRows = result.rows.filter(row => row.operation === 'verify' || row.op === 'verify')
-  const focusConcurrency = Math.max(...verifyRows.map(row => Number(row.concurrency)).filter(Boolean), 500)
-  const verifyRedis = verifyRows.find(row => row.backend === 'redis' && Number(row.concurrency) === focusConcurrency)
-    || verifyRows.find(row => row.backend === 'redis')
-  const verifyMysql = verifyRows.find(row => row.backend === 'mysql' && Number(row.concurrency) === focusConcurrency)
-    || verifyRows.find(row => row.backend === 'mysql')
-  if (!verifyRedis && !verifyMysql) return
-  const redisQps = Number(verifyRedis?.qps_median ?? verifyRedis?.qps ?? metrics.value.redisQps)
-  const mysqlQps = Number(verifyMysql?.qps_median ?? verifyMysql?.qps ?? metrics.value.mysqlQps)
-  const redisP99 = Number(verifyRedis?.p99_ms_median ?? verifyRedis?.p99_ms ?? metrics.value.redisP99 ?? metrics.value.p99)
-  const mysqlP99 = Number(verifyMysql?.p99_ms_median ?? verifyMysql?.p99_ms ?? metrics.value.mysqlP99 ?? metrics.value.p99)
-  const redisErrors = Number(verifyRedis?.error_rate_max ?? verifyRedis?.error_rate ?? 0)
-  const mysqlErrors = Number(verifyMysql?.error_rate_max ?? verifyMysql?.error_rate ?? 0)
+  const rows = result.rows.filter(row => supportedStages.includes(String(row.operation || row.op || '').toLowerCase()))
+  if (!rows.length) return
+  liveRows.value = rows
+  const focusOperation = rows.some(row => row.operation === 'rate_limit')
+    ? 'rate_limit'
+    : rows.some(row => row.operation === 'verify') ? 'verify' : 'code_verify'
+  const stageRows = rows.filter(row => String(row.operation || row.op || '').toLowerCase() === focusOperation)
+  const focusConcurrency = Math.max(...stageRows.map(row => Number(row.concurrency)).filter(Boolean), 600)
+  const redisRow = stageRows.find(row => row.backend === 'redis' && Number(row.concurrency) === focusConcurrency)
+    || stageRows.find(row => row.backend === 'redis')
+  const mysqlRow = stageRows.find(row => row.backend === 'mysql' && Number(row.concurrency) === focusConcurrency)
+    || stageRows.find(row => row.backend === 'mysql')
+  if (!redisRow && !mysqlRow) return
+  const redisQps = Number(redisRow?.qps_median ?? redisRow?.qps ?? metrics.value.redisQps)
+  const mysqlQps = Number(mysqlRow?.qps_median ?? mysqlRow?.qps ?? metrics.value.mysqlQps)
+  const redisP99 = Number(redisRow?.p99_ms_median ?? redisRow?.p99_ms ?? metrics.value.redisP99 ?? metrics.value.p99)
+  const mysqlP99 = Number(mysqlRow?.p99_ms_median ?? mysqlRow?.p99_ms ?? metrics.value.mysqlP99 ?? metrics.value.p99)
+  const redisErrors = Number(redisRow?.error_rate_max ?? redisRow?.error_rate ?? 0)
+  const mysqlErrors = Number(mysqlRow?.error_rate_max ?? mysqlRow?.error_rate ?? 0)
   const p99Delta = mysqlP99 ? Number(((mysqlP99 - redisP99) / mysqlP99 * 100).toFixed(1)) : 0
   const redisAhead = redisQps >= mysqlQps
   metrics.value = {
     ...metrics.value,
+    hasData: true,
+    focusOperation,
+    stageLabel: stageLabel(focusOperation),
     focusConcurrency,
     redisQps: Math.round(redisQps),
     mysqlQps: Math.round(mysqlQps),
@@ -60,11 +77,17 @@ function applyLiveResults(result) {
     title: '登录认证性能实验台',
     lead: '数字来自本机真实实验结果；原始记录与正式汇总分层保留，可从实验控制台继续复现',
     dataMode: 'LIVE DATA',
-    heroTitle: `${redisAhead ? 'Redis' : 'MySQL'} 在当前读取链路上更快`,
-    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，聚焦并发 ${focusConcurrency} 的实际结果，两种后端使用同一套验签后查询链路`,
-    sampleText: `${result.rows.length} 条记录`,
+    heroTitle: `${redisAhead ? 'Redis' : 'MySQL'} 在${stageLabel(focusOperation)}阶段更快`,
+    heroCopy: `当前展示 ${result.source === 'summary' ? '正式汇总' : '原始记录'}，聚焦并发 ${focusConcurrency} 的实际结果，登录认证阶段使用同一套业务规则比较两种后端`,
+    sampleText: `${rows.length} 条阶段汇总`,
     statusText: '已接入',
-    batchId: result.rows[0]?.run_id || 'latest'
+    batchId: rows[0]?.run_id || 'latest',
+    recentRuns: [{
+      id: rows[0]?.run_id || 'latest',
+      name: '登录认证阶段 · Redis vs MySQL',
+      meta: `${new Set(rows.map(row => row.operation)).size} 个阶段 · ${new Set(rows.map(row => row.concurrency)).size} 档并发 · ${rows.length} 条汇总`,
+      status: '完成'
+    }]
   }
 }
 

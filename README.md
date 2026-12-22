@@ -14,8 +14,8 @@
 - Redis 会话 Key 使用 `ntb:v2:session:{tokenHash}`，TTL 默认 7200 秒；
 - 压测结果契约切换为 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json`，旧 `bench_result.csv` 仅保留为 legacy；
 - Java 已补齐会话、验证码、限流、审计、健康诊断、Explorer 和实验生命周期 API；
-- `python-loadtest/runner.py` 已支持预热排除、并发执行、P95/P99/错误率/超时数、raw/summary/manifest 三层产物；
-- 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有结果文件时自动显示 `LIVE DATA`，否则使用最终正式批次作为明确标注的 `TESTED BASELINE`，不再随机生成视觉指标。
+- `python-loadtest/runner.py` 已支持统一登录认证阶段压测：`verify`、`rate_limit`、`code_verify`，并支持预热排除、并发执行、P95/P99/错误率/超时数、raw/summary/manifest 三层产物；
+- 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有正式结果文件时显示 `LIVE DATA`，没有正式结果时显示明确的 READY 空状态，不再使用旧批次或随机数据充当当前基线。
 
 完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
 
@@ -144,6 +144,8 @@ curl -X POST "http://localhost:8080/token/verify?backend=redis" \
 - `POST /api/auth/session/create|verify|revoke`：JSON 中传 `backend`、`userId`、`device` 或 `token`；
 - `POST /api/auth/verification/send|verify`：演示验证码的生成、TTL 和消费；
 - `POST /api/auth/rate-limit/check`：固定窗口限流，可选 `backend`、`subjectKey`、`route`、`limit`、`windowSeconds`；
+- `POST /api/benchmark/rate-limit/check`：正式 runner 使用的限流阶段接口，不写入逐请求审计；
+- `POST /api/benchmark/verification/prepare|verify`：正式 runner 使用的固定验证码池准备和校验接口；
 - `GET /api/health/summary|details|ready`：区分整体状态和具体故障原因；
 - `GET /api/explorer/overview`：只读查看 `tb_` 表和 `ntb:v2:*` Key 的结构/TTL，不返回敏感值。
 - `GET /api/activity?date=YYYY-MM-DD`：读取最近项目操作或指定日期的操作日志，不记录页面导航等细粒度事件。
@@ -159,7 +161,7 @@ v2.1 约定如下：
 - `bench_manifest.json`：运行参数、机器信息、时间、样本范围和结果文件校验信息；
 - `runs/`：单次实验日志和异常记录。
 
-本机演示默认实验参数为：并发 `[1, 10, 50, 100, 200, 500]`，每档 2,000 个正式请求，2 次重复，1,000 个 Token 预热；预热只建立缓存和连接，不计入正式统计。这个规模足以展示两种后端的差异，同时避免一次性制造过大的本机数据量；如需扩大样本，可在前端直接修改参数。实验执行器一次只允许运行一批实验。
+本机演示默认实验参数为：正式阶段 `verify, rate_limit, code_verify`，并发 `[10, 50, 100, 200, 400, 600]`，每档 2,000 个正式请求，2 次重复，5,000 个 Token 预热；预热只建立缓存和连接，不计入正式统计。验证码固定使用本地测试码 `123456`，每次重复重置使用状态和 300 秒 TTL，不把生成验证码计入压测。这个规模足以展示两种后端在登录认证不同阶段的差异，同时避免一次性制造过大的本机数据量；如需扩大样本，可在前端直接修改参数。实验执行器一次只允许运行一批实验。
 
 正式入口是：
 
@@ -190,9 +192,9 @@ npm run build
 
 ## 实验解释主线
 
-- Redis 适合 Token/会话这类高频、简单 Key 查询，优势主要来自内存数据结构和较低协议/查询开销；
+- Redis 适合 Token/会话、限流计数和验证码这类高频、简单 Key 查询，优势主要来自内存数据结构、TTL 和较低协议/查询开销；
 - MySQL 保留关系约束、持久化、审计和复杂查询能力，代价是 SQL 执行、连接池和事务日志开销；
-- 总览和实验控制台不只比较 QPS，还会同时呈现 P99 趋势、Redis/MySQL QPS 倍率、创建会话与验签后查询场景柱状对比、P50/P95/P99、错误率、超时数和后端健康状态；
-- 本机结果不要求预先符合“Redis 必须更快”的假设。当前正式批次中 Redis 在低并发 create 和 verify 低并发有优势，但在同机高并发完整 Java 链路下 MySQL 可能接近或领先；这是实验要解释的能力边界，不是需要删除的异常结果；
+- 总览和实验控制台不只比较 QPS，还会同时呈现 P99 趋势、Redis/MySQL QPS 倍率、Token 验证/登录限流/验证码校验三个阶段的柱状对比、P50/P95/P99、错误率、超时数和后端健康状态；
+- 当前正式批次中 Redis 在登录限流和验证码校验六档并发全部领先，在完整 `verify` 链路五档领先、400 并发略低；这个小幅反转会保留在图表和报告中，用于说明完整 Java/HTTP 链路与存储微基准的区别；
 - Redis 更容易在独立服务、纯内存 KV、简单读写、TTL/计数器/限流、批量或流水线场景中体现优势；MySQL 的索引和 Buffer Pool 可能让同机点查场景非常接近；
 - 结论必须以同一机器、同一 Java 链路、同一请求口径和原始 CSV 为依据，不把预览数据当成实验结果。

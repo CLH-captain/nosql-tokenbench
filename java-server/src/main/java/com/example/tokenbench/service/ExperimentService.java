@@ -187,10 +187,15 @@ public class ExperimentService {
     }
 
     private Map<String, Object> normalizeConfig(Map<String, Object> input) {
-        List<String> operations = stringList(input.get("operations"), List.of("create", "verify"));
+        List<String> operations = stringList(input.get("operations"),
+                List.of("verify", "rate_limit", "code_verify"));
         List<String> backends = stringList(input.get("backends"), List.of("mysql", "redis"));
-        List<Integer> concurrency = integerList(input.get("concurrency"), List.of(1, 10, 50, 100, 200, 500));
-        operations = operations.stream().filter(value -> value.equals("create") || value.equals("verify")).distinct().toList();
+        List<Integer> concurrency = integerList(input.get("concurrency"),
+                List.of(10, 50, 100, 200, 400, 600));
+        operations = operations.stream()
+                .filter(value -> value.equals("create") || value.equals("verify")
+                        || value.equals("rate_limit") || value.equals("code_verify"))
+                .distinct().toList();
         backends = backends.stream().filter(value -> value.equals("mysql") || value.equals("redis")).distinct().toList();
         concurrency = concurrency.stream().filter(value -> value > 0 && value <= 5000).distinct().sorted().toList();
         if (operations.isEmpty() || backends.isEmpty() || concurrency.isEmpty()) {
@@ -202,9 +207,15 @@ public class ExperimentService {
         config.put("concurrency", concurrency);
         config.put("requestsPerLevel", boundedInt(input.get("requestsPerLevel"), 2_000, 1, 2_000_000));
         config.put("repetitions", boundedInt(input.get("repetitions"), 2, 1, 20));
-        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 1_000, 0, 100_000));
+        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 5_000, 0, 100_000));
         config.put("excludeWarmup", Boolean.parseBoolean(String.valueOf(input.getOrDefault("excludeWarmup", true))));
         config.put("timeoutMs", boundedInt(input.get("timeoutMs"), 10_000, 100, 120_000));
+        config.put("verificationFixtureUserId",
+                boundedInt(input.get("verificationFixtureUserId"), 10001, 1, 2_000_000));
+        String fixtureCode = String.valueOf(input.getOrDefault("verificationFixtureCode", "123456"));
+        config.put("verificationFixtureCode", fixtureCode.matches("\\d{6}") ? fixtureCode : "123456");
+        config.put("verificationFixtureTtlSeconds",
+                boundedInt(input.get("verificationFixtureTtlSeconds"), 300, 30, 3600));
         return config;
     }
 

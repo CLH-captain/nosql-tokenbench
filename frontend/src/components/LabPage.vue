@@ -6,11 +6,11 @@ import ComparisonCharts from './ComparisonCharts.vue'
 defineEmits(['navigate'])
 
 const backends = ref(['mysql', 'redis'])
-const operations = ref(['create', 'verify'])
-const concurrency = ref([1, 10, 50, 100, 200, 500])
+const operations = ref(['verify', 'rate_limit', 'code_verify'])
+const concurrency = ref([10, 50, 100, 200, 400, 600])
 const requestsPerLevel = ref(2000)
 const repetitions = ref(2)
-const warmupTokens = ref(1000)
+const warmupTokens = ref(5000)
 const excludeWarmup = ref(true)
 const timeoutMs = ref(10000)
 const running = ref(false)
@@ -91,7 +91,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div>
         <div class="tb-eyebrow">Experiment Lab / Configure</div>
         <h1>配置一场对比实验</h1>
-        <p class="tb-lead">把变量写清楚 再让本机 runner 通过同一套 Java API 执行 MySQL 与 Redis 对照 预热记录保留但不进入正式汇总</p>
+        <p class="tb-lead">把登录认证拆成 Token 验证 登录限流和验证码校验三个阶段 再让本机 runner 通过同一套 Java 业务服务执行 MySQL 与 Redis 对照</p>
       </div>
       <div class="tb-page-actions">
         <span class="tb-live-badge"><i></i>{{ running ? 'RUNNING' : 'READY' }}</span>
@@ -100,7 +100,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 
     <div class="tb-lab-layout">
       <section class="tb-panel tb-form-panel">
-        <div class="tb-panel-head"><div><h2>实验参数</h2><div class="tb-panel-sub">同一链路 · 显式 backend 路由</div></div></div>
+        <div class="tb-panel-head"><div><h2>实验参数</h2><div class="tb-panel-sub">一场实验 · 三个认证阶段 · 显式 backend 路由</div></div></div>
         <div class="tb-form-section">
           <label>对照后端</label>
           <div class="tb-choice-row">
@@ -110,13 +110,13 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div class="tb-form-section">
           <label>业务操作</label>
           <div class="tb-choice-row">
-            <button v-for="item in ['create', 'verify']" :key="item" type="button" class="tb-choice" :class="{ selected: operations.includes(item) }" @click="toggle(operations, item)">{{ item === 'create' ? '创建会话' : '验签后查询' }}</button>
+            <button v-for="item in ['verify', 'rate_limit', 'code_verify']" :key="item" type="button" class="tb-choice" :class="{ selected: operations.includes(item) }" @click="toggle(operations, item)">{{ item === 'verify' ? 'Token 验证' : item === 'rate_limit' ? '登录限流' : '验证码校验' }}</button>
           </div>
         </div>
         <div class="tb-form-section">
           <label>并发档位</label>
           <div class="tb-choice-row tb-choice-wrap">
-            <button v-for="item in [1, 10, 50, 100, 200, 500]" :key="item" type="button" class="tb-choice tb-choice-small" :class="{ selected: concurrency.includes(item) }" @click="toggle(concurrency, item)">{{ item }}</button>
+            <button v-for="item in [10, 50, 100, 200, 400, 600]" :key="item" type="button" class="tb-choice tb-choice-small" :class="{ selected: concurrency.includes(item) }" @click="toggle(concurrency, item)">{{ item }}</button>
           </div>
         </div>
         <div class="tb-form-grid">
@@ -125,7 +125,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           <label>预热 Token<input v-model.number="warmupTokens" type="number" min="0" max="100000" /></label>
           <label>请求超时 ms<input v-model.number="timeoutMs" type="number" min="100" max="120000" /></label>
         </div>
-        <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> 预热记录保留，但排除出正式汇总</label>
+        <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> Token 预热保留但不计入正式汇总 验证码每轮恢复固定测试池</label>
         <div v-if="error" class="tb-inline-error">{{ error }}</div>
         <div class="tb-form-actions">
           <button class="tb-primary-button" type="button" :disabled="running" @click="startExperiment">{{ running ? '实验运行中…' : '启动真实实验 →' }}</button>
@@ -137,10 +137,10 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div class="tb-eyebrow">Run plan</div>
         <h2>一场完整的对比实验</h2>
         <div class="tb-plan-row"><span>后端</span><strong>{{ backends.join(' + ') || '—' }}</strong></div>
-        <div class="tb-plan-row"><span>操作</span><strong>{{ operations.length }} 个</strong></div>
-        <div class="tb-plan-row"><span>正式样本</span><strong>{{ planCount.toLocaleString() }} 条</strong></div>
+        <div class="tb-plan-row"><span>认证阶段</span><strong>{{ operations.length }} 个</strong></div>
+        <div class="tb-plan-row"><span>正式阶段样本</span><strong>{{ planCount.toLocaleString() }} 条</strong></div>
         <div class="tb-plan-row"><span>统计口径</span><strong>formal / median</strong></div>
-        <div class="tb-run-note">结果文件 raw / summary / manifest · 默认实验建议先小规模验证</div>
+        <div class="tb-run-note">验证码固定测试池只重置使用状态和 TTL · Session 创建只用于预热 · 结果文件仍保留 raw / summary / manifest</div>
       </aside>
     </div>
 

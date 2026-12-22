@@ -1,5 +1,7 @@
 # TokenBench v2.1 升级实施计划
 
+> 历史实施计划：本文记录早期 v2.1 拆分方案，部分默认参数和 `create/verify` 表述已被最终统一登录认证阶段设计替代。当前实现和汇报以 [实验设计](../../EXPERIMENT_DESIGN.md)、[正式压测报告](../../FORMAL_BENCHMARK_REPORT.md) 以及根目录 `UPGRADE_CHANGELOG.md` 的 `CHG-BENCH-029` 为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Each task ends with an independent verification gate.
 
 **Goal:** 在当前 Vue 工作台和旧版 Token 对比工程的基础上，完成一个可现场配置、可真实执行、可解释 Redis/MySQL 能力边界的 TokenBench v2.1 系统，同时保留旧 MySQL 对照、健康诊断、双层结果文件和完整升级日志。

@@ -6,22 +6,26 @@ const props = defineProps({
   sourceLabel: { type: String, default: 'RESULT' }
 })
 
-const selectedOperation = ref('verify')
-const selectedLevel = ref(500)
+const selectedOperation = ref('rate_limit')
+const selectedLevel = ref(600)
 
 const operations = computed(() => {
   const values = [...new Set(props.rows.map(row => String(row.operation || row.op || '').toLowerCase()))]
-  return values.filter(value => ['create', 'verify'].includes(value))
+  return values.filter(value => ['verify', 'rate_limit', 'code_verify'].includes(value))
 })
 
 const levels = computed(() => [...new Set(props.rows.map(row => Number(row.concurrency)).filter(Boolean))].sort((a, b) => a - b))
 
 watch(operations, values => {
-  if (!values.includes(selectedOperation.value)) selectedOperation.value = values.includes('verify') ? 'verify' : values[0]
+  if (!values.includes(selectedOperation.value)) {
+    selectedOperation.value = values.includes('rate_limit')
+      ? 'rate_limit'
+      : values.includes('verify') ? 'verify' : values[0]
+  }
 }, { immediate: true })
 
 watch(levels, values => {
-  if (!values.includes(selectedLevel.value)) selectedLevel.value = values[values.length - 1] || 500
+  if (!values.includes(selectedLevel.value)) selectedLevel.value = values[values.length - 1] || 600
 }, { immediate: true })
 
 function rowFor(operation, backend, concurrency) {
@@ -80,7 +84,7 @@ function ratioWidth(ratio) {
 
 const scenarioBars = computed(() => operations.value.map(operation => ({
   operation,
-  label: operation === 'create' ? '创建会话' : '验签后查询',
+  label: operationLabel(operation),
   redis: metric(operation, 'redis', selectedLevel.value, 'qps_median') || metric(operation, 'redis', selectedLevel.value, 'qps'),
   mysql: metric(operation, 'mysql', selectedLevel.value, 'qps_median') || metric(operation, 'mysql', selectedLevel.value, 'qps')
 })))
@@ -99,20 +103,28 @@ function winner(redis, mysql) {
   if (redis === mysql) return '持平'
   return redis > mysql ? 'Redis 更高' : 'MySQL 更高'
 }
+
+function operationLabel(operation) {
+  return {
+    verify: 'Token 验证',
+    rate_limit: '登录限流',
+    code_verify: '验证码校验'
+  }[operation] || operation
+}
 </script>
 
 <template>
   <section class="tb-insight-section">
     <div class="tb-insight-head">
       <div>
-        <div class="tb-eyebrow">Comparison / Metrics</div>
-        <h2>把一场实验拆成更多可解释的指标</h2>
-        <p>同一批 summary 同一套尺度 观察吞吐 尾延迟和业务场景差异</p>
+        <div class="tb-eyebrow">Authentication Stages / Metrics</div>
+        <h2>把登录认证拆成可解释的阶段</h2>
+        <p>同一场正式实验分别观察 Token 验证 限流和验证码的吞吐与尾延迟</p>
       </div>
       <div class="tb-insight-controls">
         <label>业务操作
           <select v-model="selectedOperation">
-            <option v-for="operation in operations" :key="operation" :value="operation">{{ operation === 'create' ? '创建会话' : '验签后查询' }}</option>
+            <option v-for="operation in operations" :key="operation" :value="operation">{{ operationLabel(operation) }}</option>
           </select>
         </label>
         <label>聚焦并发
@@ -123,10 +135,10 @@ function winner(redis, mysql) {
       </div>
     </div>
 
-    <div class="tb-insight-grid">
+    <div v-if="operations.length" class="tb-insight-grid">
       <article class="tb-panel tb-insight-card">
         <div class="tb-panel-head">
-          <div><h3>P99 尾延迟趋势</h3><div class="tb-panel-sub">越低越好 · {{ selectedOperation === 'create' ? '创建会话' : '验签后查询' }}</div></div>
+          <div><h3>P99 尾延迟趋势</h3><div class="tb-panel-sub">越低越好 · {{ operationLabel(selectedOperation) }}</div></div>
           <span class="tb-source-chip">{{ sourceLabel }}</span>
         </div>
         <div class="tb-mini-line-chart">
@@ -145,7 +157,7 @@ function winner(redis, mysql) {
       <article class="tb-panel tb-insight-card">
         <div class="tb-panel-head">
           <div><h3>QPS 倍率</h3><div class="tb-panel-sub">Redis / MySQL · 1.00 是同速线</div></div>
-          <span class="tb-source-chip">{{ selectedOperation === 'create' ? 'CREATE' : 'VERIFY' }}</span>
+          <span class="tb-source-chip">{{ selectedOperation.toUpperCase() }}</span>
         </div>
         <div class="tb-ratio-list">
           <div v-for="item in ratioRows" :key="item.level" class="tb-ratio-row">
@@ -173,5 +185,6 @@ function winner(redis, mysql) {
         </div>
       </article>
     </div>
+    <div v-else class="tb-insight-empty">完成正式实验后 这里会按阶段展示 Redis 和 MySQL 的真实差异</div>
   </section>
 </template>
