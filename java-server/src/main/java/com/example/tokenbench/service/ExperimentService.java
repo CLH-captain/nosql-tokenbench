@@ -40,6 +40,9 @@ public class ExperimentService {
     private final String manifestPath;
     private final String runLogDir;
     private final String baseUrl;
+    private final long sessionIdleTtlSeconds;
+    private final long sessionMaxLifetimeSeconds;
+    private final double renewalThresholdRatio;
 
     public ExperimentService(
             ObjectMapper objectMapper,
@@ -51,7 +54,10 @@ public class ExperimentService {
             @Value("${bench.summary-path:../python-loadtest/bench_summary.csv}") String summaryPath,
             @Value("${bench.manifest-path:../python-loadtest/bench_manifest.json}") String manifestPath,
             @Value("${bench.run-log-dir:../python-loadtest/runs}") String runLogDir,
-            @Value("${server.port:8080}") int serverPort) {
+            @Value("${server.port:8080}") int serverPort,
+            @Value("${storage.session-ttl-seconds:7200}") long sessionIdleTtlSeconds,
+            @Value("${storage.session-max-lifetime-seconds:86400}") long sessionMaxLifetimeSeconds,
+            @Value("${storage.renewal-threshold-ratio:0.20}") double renewalThresholdRatio) {
         this.objectMapper = objectMapper;
         this.jdbc = jdbc;
         this.audits = audits;
@@ -62,6 +68,9 @@ public class ExperimentService {
         this.manifestPath = manifestPath;
         this.runLogDir = runLogDir;
         this.baseUrl = "http://127.0.0.1:" + serverPort;
+        this.sessionIdleTtlSeconds = sessionIdleTtlSeconds;
+        this.sessionMaxLifetimeSeconds = sessionMaxLifetimeSeconds;
+        this.renewalThresholdRatio = renewalThresholdRatio;
     }
 
     public synchronized Map<String, Object> start(Map<String, Object> request) {
@@ -192,7 +201,8 @@ public class ExperimentService {
         List<String> fields = List.of(
                 "backends", "operations", "concurrency", "requestsPerLevel", "repetitions",
                 "warmupTokens", "verifyWarmupRequests", "backendOrder", "excludeWarmup", "timeoutMs", "verificationFixtureUserId",
-                "verificationFixtureTtlSeconds");
+                "verificationFixtureTtlSeconds", "sessionIdleTtlSeconds", "sessionMaxLifetimeSeconds",
+                "renewalThresholdRatio", "renewalRequestRatio", "renewalRemainingTtlSeconds");
         Map<String, Object> safe = new LinkedHashMap<>();
         for (String field : fields) {
             if (source.containsKey(field)) {
@@ -272,6 +282,14 @@ public class ExperimentService {
         config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 50_000, 0, 100_000));
         config.put("verifyWarmupRequests", boundedInt(input.get("verifyWarmupRequests"), 5_000, 0, 100_000));
         config.put("backendOrder", "alternating-per-repeat");
+        config.put("sessionIdleTtlSeconds", sessionIdleTtlSeconds);
+        config.put("sessionMaxLifetimeSeconds", sessionMaxLifetimeSeconds);
+        config.put("renewalThresholdRatio", renewalThresholdRatio);
+        config.put("renewalRequestRatio", 0.20);
+        int maxRenewalRemainingSeconds = Math.max(30,
+                (int) Math.floor(sessionIdleTtlSeconds * renewalThresholdRatio));
+        config.put("renewalRemainingTtlSeconds",
+                boundedInt(input.get("renewalRemainingTtlSeconds"), 600, 30, maxRenewalRemainingSeconds));
         config.put("excludeWarmup", Boolean.parseBoolean(String.valueOf(input.getOrDefault("excludeWarmup", true))));
         config.put("timeoutMs", boundedInt(input.get("timeoutMs"), 10_000, 100, 120_000));
         config.put("verificationFixtureUserId",
@@ -388,7 +406,9 @@ public class ExperimentService {
                 jdbc.update("INSERT INTO tb_benchmark_result "
                                 + "(run_id, backend, operation, concurrency, repeat_index, phase, total_requests, "
                                 + "success_requests, duration_ms, qps, avg_ms, min_ms, p50_ms, p95_ms, p99_ms, "
-                                + "max_ms, errors, error_rate, token_pool_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                + "max_ms, errors, error_rate, token_pool_size, renewal_requests, "
+                                + "renewal_success_requests, renewal_failed_requests, renewal_rate, renewal_p99_ms) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         runId,
                         value(values, index, "backend"),
                         value(values, index, "operation"),
@@ -407,7 +427,12 @@ public class ExperimentService {
                         decimal(values, index, "max_ms"),
                         integer(values, index, "errors"),
                         decimal(values, index, "error_rate"),
-                        integer(values, index, "token_pool_size"));
+                        integer(values, index, "token_pool_size"),
+                        integer(values, index, "renewal_requests"),
+                        integer(values, index, "renewal_success_requests"),
+                        integer(values, index, "renewal_failed_requests"),
+                        decimal(values, index, "renewal_rate"),
+                        decimal(values, index, "renewal_p99_ms"));
             }
         } catch (Exception ignored) {
             // 结果 CSV 和 manifest 已写成功时，索引表故障不覆盖主实验结果；Health/日志可定位。
