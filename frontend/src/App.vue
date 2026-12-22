@@ -8,7 +8,7 @@ import ExplorerPage from './components/ExplorerPage.vue'
 import ConsolePage from './components/ConsolePage.vue'
 import HealthPage from './components/HealthPage.vue'
 import { apiGet } from './api'
-import { baselineRows, concurrencyLevels, navItems, overviewPreview } from './data/previewData'
+import { concurrencyLevels, navItems, overviewPreview } from './data/previewData'
 
 const activeView = ref('overview')
 const now = ref(new Date())
@@ -19,7 +19,7 @@ const healthState = ref(null)
 const liveRows = ref([])
 const historicalRows = ref([])
 const chartRows = computed(() => {
-  if (!liveRows.value.length) return baselineRows
+  if (!liveRows.value.length) return []
   const existing = new Set(liveRows.value.map(row => `${row.backend}|${row.operation || row.op}|${row.concurrency}`))
   const supplemental = historicalRows.value.filter(row => {
     const key = `${row.backend}|${row.operation || row.op}|${row.concurrency}`
@@ -175,58 +175,17 @@ function applyLiveResults(result) {
   if (!redisRow && !mysqlRow) return
   const redisQps = Number(redisRow?.qps_median ?? redisRow?.qps ?? metrics.value.redisQps)
   const mysqlQps = Number(mysqlRow?.qps_median ?? mysqlRow?.qps ?? metrics.value.mysqlQps)
-  const redisP50 = Number(redisRow?.p50_ms_median ?? redisRow?.p50_ms ?? metrics.value.redisP50 ?? 0)
-  const mysqlP50 = Number(mysqlRow?.p50_ms_median ?? mysqlRow?.p50_ms ?? metrics.value.mysqlP50 ?? 0)
-  const redisP99 = Number(redisRow?.p99_ms_median ?? redisRow?.p99_ms ?? metrics.value.redisP99 ?? metrics.value.p99)
-  const mysqlP99 = Number(mysqlRow?.p99_ms_median ?? mysqlRow?.p99_ms ?? metrics.value.mysqlP99 ?? metrics.value.p99)
-  const redisErrors = Number(redisRow?.error_rate_max ?? redisRow?.error_rate ?? 0)
-  const mysqlErrors = Number(mysqlRow?.error_rate_max ?? mysqlRow?.error_rate ?? 0)
-  const redisRenewalRequests = Number(redisRow?.renewal_requests_median ?? redisRow?.renewal_requests ?? 0)
-  const mysqlRenewalRequests = Number(mysqlRow?.renewal_requests_median ?? mysqlRow?.renewal_requests ?? 0)
-  const redisRenewalRate = Number(redisRow?.renewal_rate_median ?? redisRow?.renewal_rate ?? 0)
-  const mysqlRenewalRate = Number(mysqlRow?.renewal_rate_median ?? mysqlRow?.renewal_rate ?? 0)
-  const redisRenewalSuccess = Number(redisRow?.renewal_success_rate_median ?? 0)
-  const mysqlRenewalSuccess = Number(mysqlRow?.renewal_success_rate_median ?? 0)
   const concurrencyText = [...new Set(rows.map(row => Number(row.concurrency)).filter(Number.isFinite))]
     .sort((left, right) => left - right)
     .join(' · ')
-  const currentLevels = [...new Set(stageRows.map(row => Number(row.concurrency)).filter(Number.isFinite))]
-    .sort((left, right) => left - right)
-  const repetitions = Math.max(...rows.map(row => Number(row.repetitions)).filter(Number.isFinite), 0)
-  const formalSampleCount = Math.max(...rows.map(row => Number(row.formal_sample_count)).filter(Number.isFinite), 0)
-  const p99Delta = mysqlP99 ? Number(((mysqlP99 - redisP99) / mysqlP99 * 100).toFixed(1)) : 0
-  const p50Delta = mysqlP50 ? Number(((mysqlP50 - redisP50) / mysqlP50 * 100).toFixed(1)) : 0
   const redisAhead = redisQps >= mysqlQps
   metrics.value = {
     ...metrics.value,
     hasData: true,
     focusOperation,
     stageLabel: stageLabel(focusOperation),
-    focusConcurrency,
-    redisQps: Math.round(redisQps),
-    mysqlQps: Math.round(mysqlQps),
-    redisP50: Number(redisP50.toFixed(2)),
-    mysqlP50: Number(mysqlP50.toFixed(2)),
-    p50: Number(redisP50.toFixed(2)),
-    p50Delta,
-    p50Winner: redisP50 <= mysqlP50 ? 'Redis' : 'MySQL',
-    redisP99: Number(redisP99.toFixed(2)),
-    mysqlP99: Number(mysqlP99.toFixed(2)),
-    p99: Number(redisP99.toFixed(2)),
-    p99Delta,
     ratio: mysqlQps ? Number((redisQps / mysqlQps).toFixed(1)) : metrics.value.ratio,
-    ratioPrecise: mysqlQps ? redisQps / mysqlQps : metrics.value.ratioPrecise,
-    errorRate: `${(Math.max(redisErrors, mysqlErrors) * 100).toFixed(2)}%`,
-    p99Winner: redisP99 <= mysqlP99 ? 'Redis' : 'MySQL',
-    qpsWinner: redisAhead ? 'Redis' : 'MySQL',
-    renewalVisible: redisRenewalRequests > 0 || mysqlRenewalRequests > 0,
-    renewalRate: Math.max(redisRenewalRate, mysqlRenewalRate) * 100,
-    renewalSuccessRate: Math.max(redisRenewalSuccess, mysqlRenewalSuccess) * 100,
-    summaryRows: rows.length,
-    formalRepetitions: formalSampleCount || repetitions,
-    currentLevelMin: currentLevels[0] || 0,
-    currentLevelMax: currentLevels[currentLevels.length - 1] || 0,
-    currentLevelCount: currentLevels.length
+    qpsWinner: redisAhead ? 'Redis' : 'MySQL'
   }
   const usingRateLimitBaseline = !hasCurrentRateLimit && historicalRateLimitRows.length > 0
   liveData.value = {
@@ -235,13 +194,6 @@ function applyLiveResults(result) {
     title: '登录认证性能实验台',
     lead: '以统一认证入口比较 Redis 与 MySQL 在 Token 验证、登录限流和验证码校验阶段的吞吐与尾延迟',
     dataMode: usingRateLimitBaseline ? 'RATE LIMIT BASELINE' : 'LIVE DATA',
-    heroTitle: '登录认证性能实验台',
-    heroCopy: usingRateLimitBaseline
-      ? `当前聚焦登录限流，基于最近一次正式汇总比较两种存储后端`
-      : `当前聚焦${stageLabel(focusOperation)}，基于并发 ${focusConcurrency} 的正式汇总比较两种存储后端`,
-    sampleText: `${rows.length} 条阶段汇总`,
-    statusText: '已接入',
-    batchId: rows[0]?.run_id || 'latest',
     recentRuns: [{
       id: rows[0]?.run_id || 'latest',
       name: '登录认证阶段 · Redis vs MySQL',

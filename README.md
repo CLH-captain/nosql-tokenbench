@@ -14,12 +14,12 @@
 - Redis 会话 Key 使用 `ntb:v2:session:{tokenHash}`，TTL 默认 7200 秒；
 - 有效且临近空闲 TTL 的会话按策略滑动续期：默认实验为 20% 普通验证、80% 续期验证；续期受 24 小时绝对生命周期限制，失败不会把有效认证改判为失败；
 - Redis 使用 `SET ... XX` 更新已有会话并刷新 TTL，MySQL 使用带撤销/过期条件的更新并复用 `tb_login_session.last_seen_at`；
-- 压测结果契约切换为 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json`，旧 `bench_result.csv` 仅保留为 legacy；
+- 压测结果统一使用 `bench_raw.csv`、`bench_summary.csv` 和 `bench_manifest.json`，由 `runner.py` 负责生成；
 - Java 已补齐会话、验证码、限流、审计、健康诊断、Explorer 和实验生命周期 API；
 - `python-loadtest/runner.py` 已支持统一登录认证阶段压测：`verify`、`rate_limit`、`code_verify`，并支持预热排除、并发执行、P95/P99/错误率/超时数、raw/summary/manifest 三层产物；
 - 前端已接入实验控制台、数据库 Explorer、API Console 和健康诊断；Overview 在服务可用且有正式结果文件时显示 `LIVE DATA`，没有正式结果时显示明确的 READY 空状态，不再使用旧批次或随机数据充当当前基线。
 
-完整设计和后续实施边界见：[v2.1 全量实施计划](docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md)、[滑动续期实施计划](docs/superpowers/plans/2026-12-22-sliding-session-renewal-plan.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[20%续期实测报告](docs/TEST_REPORT_SLIDING_RENEWAL.md)、[80%续期专项报告](docs/TEST_REPORT_SLIDING_RENEWAL_80.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
+完整设计和后续实施边界见：[v2.1 全量实施计划](docs/plans/2026-12-21-tokenbench-v2-1-upgrade.md)、[滑动续期实施计划](docs/plans/2026-12-22-sliding-session-renewal-plan.md) 和 [实验设计](docs/EXPERIMENT_DESIGN.md)。正式结果请看：[正式压测报告](docs/FORMAL_BENCHMARK_REPORT.md)、[20%续期实测报告](docs/TEST_REPORT_SLIDING_RENEWAL.md)、[80%续期专项报告](docs/TEST_REPORT_SLIDING_RENEWAL_80.md)、[结果数据字典](docs/RESULT_DATA_DICTIONARY.md)、[联调与冒烟报告](docs/SMOKE_TEST_REPORT.md) 和 [本机演示手册](docs/DEMO_RUNBOOK.md)。所有实际修改见：[升级日志](UPGRADE_CHANGELOG.md)。
 
 ## 目录结构
 
@@ -184,8 +184,6 @@ java -jar target/token-bench-1.0.0.jar --server.port=8081
 ```
 
 前端配置好参数后直接点击“启动真实实验”，不需要手动切换 MySQL/Redis 或编辑配置重启。当前默认值已经按本机可稳定演示的规模设置为每档 `2,000` 个正式请求、`2` 次重复、`50,000` 个 Token 池和 `5,000` 次真实验证预热；如果机器负载偏高，可在前端继续降低请求数、预热数量或并发档位。
-
-现有 `python-loadtest/bench.py` 和 `bench_result.csv` 是旧版本兼容资产，不作为 v2.2 正式入口。
 
 ## 前端
 

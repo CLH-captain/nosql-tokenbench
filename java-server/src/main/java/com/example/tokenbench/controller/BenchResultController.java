@@ -305,7 +305,7 @@ public class BenchResultController {
         }
     }
 
-    /** 清空 v2.1 的结果产物，legacy bench_result.csv 不会被删除。 */
+    /** 清空当前实验的三层结果产物，不影响历史实验数据库索引。 */
     @PostMapping("/reset")
     public Map<String, Object> reset() {
         List<Path> files = List.of(

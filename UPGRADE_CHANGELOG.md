@@ -225,7 +225,7 @@
 
 - 日期：2026-12-21
 - 来源：用户要求把后面的工作整体准备清楚，但暂时不按步骤继续开展。
-- 新增文件：`docs/superpowers/plans/2026-12-21-tokenbench-v2-1-upgrade.md`
+- 新增文件：`docs/plans/2026-12-21-tokenbench-v2-1-upgrade.md`
 - 计划覆盖范围：
   - `nosql_token_bench` 数据库和 `tb_` 前缀表结构；
   - Redis `ntb:v2:` Key 设计和 TTL；
@@ -1310,6 +1310,32 @@ Java 服务：
 - 接口核验：`rate_limit` 与 `code_verify` 均有 Redis/MySQL 正式汇总，600 并发档位也能读到非零 QPS/P99。
 - 页面复现：总览默认登录限流时，吞吐趋势、P99、倍率和业务场景图均有数据；原续期卡片错误显示 0 样本。
 - 前端修复后重新构建，并在总览和实验控制台分别切换 `verify`、`rate_limit`、`code_verify` 验证阶段文案与指标显示。
+
+### CHG-REF-001：清理旧入口与无引用前端代码
+
+- 日期：2026-12-23
+- 来源：功能升级完成后进行工程化清理，删除已经不参与当前系统运行的旧入口、占位组件和重复状态字段，降低后续维护成本。
+
+#### 1. 已清理内容
+
+- 删除 `frontend/src/components/PlaceholderPage.vue`：五个正式页面已经全部由真实业务组件承载，不再使用早期占位页面。
+- 删除 `frontend/src/components/EChart.vue`，并移除未使用的 `echarts`、`zrender` 和 `tslib` 依赖；当前图表全部由 `ThroughputChart.vue` 和 `ComparisonCharts.vue` 的轻量 SVG 实现完成。
+- 删除 `python-loadtest/bench.py` 和 `python-loadtest/analyze.py`：两者只服务旧的单后端 `bench_result.csv` 流程，当前正式入口已经统一为 `runner.py` 及 `bench_raw.csv`、`bench_summary.csv`、`bench_manifest.json` 三层结果契约。
+- 删除 `previewData.js` 中未被页面读取的 `pageConfigs`、空的旧 `baselineRows` 和旧版预览字段；`App.vue` 不再计算未被 UI 使用的旧版 P50/P99、错误率和续期摘要状态。
+- 更新 README 和 `BenchResultController` 的说明，移除“旧脚本仍保留为兼容入口”的失效描述。
+
+#### 2. 有意保留内容
+
+- `frontend/design-preview.html` 暂时保留为视觉设计演进归档，当前正式入口不引用它。
+- `docs/plans/` 和 `docs/specs/` 下的设计计划与规格、数据库迁移脚本、正式报告与升级日志保留，用于复现设计决策和数据库升级过程。
+- `application-local.yml`、Python 虚拟环境、运行日志和本机压测结果属于本机运行资产，未纳入 Git，也未在本次清理中删除，避免影响现有演示环境和历史数据。
+
+#### 3. 验证记录
+
+- `npm.cmd run build`：通过，前端构建已不再包含 ECharts 依赖。
+- `python -m unittest discover -s . -p 'test_*.py' -v`：2 个 Python 测试通过。
+- `D:\apache-maven\bin\mvn.cmd test -o`：13 个 Java 测试通过。
+- 删除项在正式源码和 README 中无残留引用；历史升级日志和设计计划中的旧文件名仅作为历史记录保留。
 
 ## 下一步门禁
 
