@@ -191,7 +191,7 @@ public class ExperimentService {
     private Map<String, Object> publicConfig(Map<String, Object> source) {
         List<String> fields = List.of(
                 "backends", "operations", "concurrency", "requestsPerLevel", "repetitions",
-                "warmupTokens", "excludeWarmup", "timeoutMs", "verificationFixtureUserId",
+                "warmupTokens", "verifyWarmupRequests", "backendOrder", "excludeWarmup", "timeoutMs", "verificationFixtureUserId",
                 "verificationFixtureTtlSeconds");
         Map<String, Object> safe = new LinkedHashMap<>();
         for (String field : fields) {
@@ -269,7 +269,9 @@ public class ExperimentService {
         config.put("concurrency", concurrency);
         config.put("requestsPerLevel", boundedInt(input.get("requestsPerLevel"), 2_000, 1, 2_000_000));
         config.put("repetitions", boundedInt(input.get("repetitions"), 2, 1, 20));
-        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 5_000, 0, 100_000));
+        config.put("warmupTokens", boundedInt(input.get("warmupTokens"), 50_000, 0, 100_000));
+        config.put("verifyWarmupRequests", boundedInt(input.get("verifyWarmupRequests"), 5_000, 0, 100_000));
+        config.put("backendOrder", "alternating-per-repeat");
         config.put("excludeWarmup", Boolean.parseBoolean(String.valueOf(input.getOrDefault("excludeWarmup", true))));
         config.put("timeoutMs", boundedInt(input.get("timeoutMs"), 10_000, 100, 120_000));
         config.put("verificationFixtureUserId",

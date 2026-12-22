@@ -10,7 +10,8 @@ const operations = ref(['verify', 'rate_limit', 'code_verify'])
 const concurrency = ref([10, 50, 100, 200, 400, 600, 800, 1000])
 const requestsPerLevel = ref(2000)
 const repetitions = ref(2)
-const warmupTokens = ref(5000)
+const warmupTokens = ref(50000)
+const verifyWarmupRequests = ref(5000)
 const excludeWarmup = ref(true)
 const timeoutMs = ref(10000)
 const running = ref(false)
@@ -43,6 +44,7 @@ async function startExperiment() {
       requestsPerLevel: Number(requestsPerLevel.value),
       repetitions: Number(repetitions.value),
       warmupTokens: Number(warmupTokens.value),
+      verifyWarmupRequests: Number(verifyWarmupRequests.value),
       excludeWarmup: excludeWarmup.value,
       timeoutMs: Number(timeoutMs.value)
     })
@@ -123,9 +125,10 @@ onBeforeUnmount(() => clearTimeout(timer))
           <label>每档请求数<input v-model.number="requestsPerLevel" type="number" min="1" max="2000000" /></label>
           <label>正式重复次数<input v-model.number="repetitions" type="number" min="1" max="20" /></label>
           <label>预热 Token<input v-model.number="warmupTokens" type="number" min="0" max="100000" /></label>
+          <label>验证预热请求<input v-model.number="verifyWarmupRequests" type="number" min="0" max="100000" /></label>
           <label>请求超时 ms<input v-model.number="timeoutMs" type="number" min="100" max="120000" /></label>
         </div>
-        <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> Token 预热记录保留但排除出正式汇总 验证码每轮恢复固定测试池</label>
+        <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> Token 创建与验证预热记录保留但排除出正式汇总 验证码每轮恢复固定测试池</label>
         <div v-if="error" class="tb-inline-error">{{ error }}</div>
         <div class="tb-form-actions">
           <button class="tb-primary-button" type="button" :disabled="running" @click="startExperiment">{{ running ? '实验运行中…' : '启动真实实验 →' }}</button>
@@ -143,7 +146,10 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div class="tb-plan-row"><span>单档请求</span><strong>{{ Number(requestsPerLevel).toLocaleString() }} 次</strong></div>
         <div class="tb-plan-row"><span>正式阶段样本</span><strong>{{ planCount.toLocaleString() }} 条</strong></div>
         <div class="tb-plan-row"><span>正式重复</span><strong>{{ repetitions }} 次 · median</strong></div>
-        <div class="tb-plan-row"><span>预热策略</span><strong>{{ excludeWarmup ? '预热排除汇总' : '预热计入汇总' }}</strong></div>
+        <div class="tb-plan-row"><span>Token 池</span><strong>{{ Number(warmupTokens).toLocaleString() }} 个</strong></div>
+        <div class="tb-plan-row"><span>验证预热</span><strong>{{ Number(verifyWarmupRequests).toLocaleString() }} 次</strong></div>
+        <div class="tb-plan-row"><span>后端调度</span><strong>按重复交替执行</strong></div>
+        <div class="tb-plan-row"><span>统计预热</span><strong>{{ excludeWarmup ? '全部排除汇总' : '计入汇总' }}</strong></div>
         <div class="tb-plan-row"><span>统计口径</span><strong>formal / median</strong></div>
         <div class="tb-run-note">验证码固定测试池只重置使用状态和 TTL · Session 创建只用于预热 · 正式结果同时保留 raw / summary / manifest，便于复核每个阶段的原始测量与汇总口径</div>
       </aside>

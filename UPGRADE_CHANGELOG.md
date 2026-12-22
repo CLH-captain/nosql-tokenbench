@@ -856,6 +856,58 @@
 - 定向批次状态接口：`succeeded`，`12 条正式汇总`。
 - 定向批次结果接口：返回 `12` 行，三阶段、两后端、两个并发档位齐全。
 
+### CHG-BENCH-033：增加 Token 验证预热、扩大 Token 池并交替调度后端
+
+- 日期：2026-12-22
+- 来源：用户要求继续验证 Token 验证阶段，增加真实验证预热、避免固定后端先后顺序，并扩大 Token 池规模。
+- 本轮目标：把“Token 创建预热”与“Token 验证链路预热”分开，同时消除 MySQL 总是先执行或 Redis 总是后执行造成的运行状态偏差。
+
+#### 1. runner 行为调整
+
+- 修改 `python-loadtest/runner.py`，新增 `verifyWarmupRequests` 配置，默认每个后端 `5,000` 次真实 `/token/verify` 预热。
+- Token 创建预热仍使用 `phase=warmup`，验证预热新增 `phase=warmup_verify`；两类记录都进入 `bench_raw.csv`，但 `summarize()` 只汇总 `phase=formal`，因此不会污染正式 QPS、P99、错误率和正式样本数。
+- Token 池默认从每个后端 `5,000` 个扩大到 `50,000` 个，正式 Token 验证从更大的随机工作集取样。
+- runner 先分别完成两个后端的 Token 创建和验证预热，再按“操作 + 并发档位 + 重复序号”成对执行正式请求：奇数重复按配置顺序，偶数重复反转后端顺序。
+- `bench_manifest.json` 新增 `verifyWarmupRequests` 和 `backendOrder=alternating-per-repeat`，结果具备可复核的调度口径。
+
+#### 2. Java 和前端配置调整
+
+- `ExperimentService.normalizeConfig()` 增加 `verifyWarmupRequests`，并将默认 `warmupTokens` 改为 `50,000`；历史批次接口公开验证预热数量和后端调度策略。
+- Experiment Lab 增加“验证预热请求”输入项，Run Plan 明确显示 Token 池规模、验证预热次数和“按重复交替执行”。
+- README、实验设计和演示手册同步新的预热层级、交替调度规则和降级建议。
+
+#### 3. 定向实验记录
+
+- 实验批次：`run_20261222_155402_da66d5`
+- 操作：仅 `verify`，用于隔离 Token 验证阶段的影响。
+- 后端：MySQL、Redis；并发：`800、1000、1500、2000`。
+- Token 池：每个后端 `50,000` 个；验证预热：每个后端 `5,000` 次。
+- 正式请求：每档 `5,000` 次，`3` 次重复；正式请求总量 `120,000` 次。
+- 原始记录：`28` 行，其中 `2` 行 Token 创建预热、`2` 行验证预热、`24` 行正式测量。
+- 正式汇总：`8` 行；无错误、无超时失败。
+- 原始文件顺序已验证为交替模式，例如同一档位的重复序列为 `mysql → redis`、`redis → mysql`、`mysql → redis`。
+
+#### 4. 实测结果与边界
+
+| 并发 | MySQL QPS | Redis QPS | Redis/MySQL | MySQL P99 | Redis P99 |
+|---:|---:|---:|---:|---:|---:|
+| 800 | 2639.16 | 2490.62 | 0.94× | 74.81 ms | 79.64 ms |
+| 1000 | 2632.08 | 2626.23 | 1.00× | 72.43 ms | 79.11 ms |
+| 1500 | 2452.82 | 2584.80 | 1.05× | 73.02 ms | 74.30 ms |
+| 2000 | 2777.99 | 2693.61 | 0.97× | 68.42 ms | 73.08 ms |
+
+- 这次改造证明：固定后端先后顺序和 Token 验证冷启动确实需要被控制，新的 `warmup_verify` 和交替调度已经生效。
+- 但扩大到 `50,000` 个 Token 后，Redis 只在 `1500` 并发档位出现小幅领先，不能证明 Token 池大小本身可以稳定改变胜负。
+- 当前 Token 验证仍由 HMAC、SHA-256、HTTP、线程调度、Redis JSON 反序列化和 MySQL 唯一索引点查共同组成；数据池扩大后 MySQL 仍能保持接近，说明后续若要稳定体现 Redis 优势，应继续拆分存储耗时或优化 Redis 会话值的反序列化路径，而不是继续盲目增加请求数。
+
+#### 5. 验证记录
+
+- `python -m py_compile python-loadtest/runner.py`：通过。
+- `npm.cmd run build`：通过，Vite 21 个模块转换成功。
+- Java Maven package：通过，新的 jar 已重新生成并启动在 `8081`。
+- `/api/health/ready`：HTTP 200，Java、MySQL、Redis 均为 `UP`。
+- 定向实验状态：`succeeded`，`28` 条 raw、`8` 条 summary，错误列表为空。
+
 ## 下一步门禁
 
 视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测、项目操作日志和多维结果展示已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

@@ -322,19 +322,25 @@ def run(config: dict[str, Any]) -> None:
     concurrency_levels = [int(item) for item in config.get("concurrency", [10, 50, 100, 200, 400, 600, 800, 1000])]
     requests_per_level = int(config.get("requestsPerLevel", 2_000))
     repetitions = int(config.get("repetitions", 2))
-    warmup_tokens = int(config.get("warmupTokens", 5_000))
+    warmup_tokens = int(config.get("warmupTokens", 50_000))
+    verify_warmup_requests = int(config.get("verifyWarmupRequests", 5_000))
+    backend_order = str(config.get("backendOrder", "alternating-per-repeat"))
     timeout_ms = int(config.get("timeoutMs", 10_000))
     verification_user_id = int(config.get("verificationFixtureUserId", 10001))
     verification_code = str(config.get("verificationFixtureCode", "123456"))
     verification_ttl_seconds = int(config.get("verificationFixtureTtlSeconds", 300))
     started_at = now_iso()
     rows: list[dict[str, Any]] = []
-    total_steps = max(1, len(backends) * (1 + len(operations) * len(concurrency_levels) * repetitions))
+    verify_warmup_enabled = "verify" in operations and warmup_tokens > 0 and verify_warmup_requests > 0
+    warmup_steps = len(backends) * (1 if warmup_tokens > 0 else 0)
+    warmup_steps += len(backends) if verify_warmup_enabled else 0
+    total_steps = max(1, warmup_steps + len(backends) * len(operations) * len(concurrency_levels) * repetitions)
     completed_steps = 0
 
     update_status(status_path, run_id, "running", "", 0, "runner 已启动", totalSteps=total_steps)
+    token_pools: dict[str, list[str]] = {backend: [] for backend in backends}
     for backend in backends:
-        token_pool: list[str] = []
+        token_pool = token_pools[backend]
         if warmup_tokens > 0:
             update_status(status_path, run_id, "running", backend, int(completed_steps * 100 / total_steps),
                           f"{backend} 预热 Token", totalSteps=total_steps)
@@ -345,9 +351,27 @@ def run(config: dict[str, Any]) -> None:
                                 0, "warmup", result, len(token_pool)))
             completed_steps += 1
 
-        for operation in operations:
-            for concurrency in concurrency_levels:
-                for repeat_index in range(1, repetitions + 1):
+        if verify_warmup_enabled:
+            warmup_concurrency = min(100, max(1, max(concurrency_levels)))
+            update_status(status_path, run_id, "running", backend,
+                          int(completed_steps * 100 / total_steps),
+                          f"{backend} 预热 Token 验证", totalSteps=total_steps)
+            result, _ = run_requests(
+                base_url, backend, "verify", verify_warmup_requests, warmup_concurrency,
+                timeout_ms, token_pool, False)
+            rows.append(raw_row(run_id, started_at, backend, "verify", warmup_concurrency,
+                                0, "warmup_verify", result, len(token_pool)))
+            completed_steps += 1
+
+    for operation in operations:
+        for concurrency in concurrency_levels:
+            for repeat_index in range(1, repetitions + 1):
+                if backend_order == "alternating-per-repeat" and repeat_index % 2 == 0:
+                    execution_backends = list(reversed(backends))
+                else:
+                    execution_backends = backends
+                for backend in execution_backends:
+                    token_pool = token_pools[backend]
                     update_status(status_path, run_id, "running", backend,
                                   int(completed_steps * 100 / total_steps),
                                   f"{backend} / {operation} / 并发 {concurrency} / 第 {repeat_index} 次",
@@ -390,6 +414,8 @@ def run(config: dict[str, Any]) -> None:
         "requestsPerLevel": requests_per_level,
         "repetitions": repetitions,
         "warmupTokens": warmup_tokens,
+        "verifyWarmupRequests": verify_warmup_requests,
+        "backendOrder": backend_order,
         "verificationFixtureUserId": verification_user_id,
         "verificationFixtureCode": verification_code,
         "verificationFixtureTtlSeconds": verification_ttl_seconds,
