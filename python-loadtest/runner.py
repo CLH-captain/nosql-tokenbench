@@ -32,12 +32,15 @@ RAW_FIELDS = [
     "run_id", "started_at", "backend", "operation", "concurrency", "repeat_index", "phase",
     "total_requests", "success_requests", "duration_ms", "qps", "avg_ms", "min_ms", "p50_ms",
     "p95_ms", "p99_ms", "max_ms", "errors", "error_rate", "timeout_count", "token_pool_size",
-    "client_host",
+    "renewal_requests", "renewal_success_requests", "renewal_failed_requests", "renewal_rate",
+    "renewal_p99_ms", "client_host",
 ]
 SUMMARY_FIELDS = [
     "run_id", "backend", "operation", "concurrency", "repetitions", "qps_median", "qps_min",
     "qps_max", "avg_ms_median", "p50_ms_median", "p95_ms_median", "p99_ms_median",
-    "error_rate_max", "formal_sample_count", "success",
+    "error_rate_max", "renewal_requests_median", "renewal_success_requests_median",
+    "renewal_failed_requests_median", "renewal_rate_median", "renewal_success_rate_median",
+    "renewal_p99_ms_median", "renewal_failure_rate_max", "formal_sample_count", "success",
 ]
 
 
@@ -152,6 +155,14 @@ def number(value: float) -> float:
     return round(float(value), 3)
 
 
+def should_use_renewal(request_index: int, renewal_ratio: float = 0.20) -> bool:
+    """固定 80/20 工作负载中，每五个请求的第五个进入续期池。"""
+    if renewal_ratio <= 0:
+        return False
+    interval = max(1, int(round(1 / renewal_ratio)))
+    return (request_index + 1) % interval == 0
+
+
 def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
                                  scene_prefix: str, count: int, code: str,
                                  ttl_seconds: int, timeout_ms: int) -> None:
@@ -171,18 +182,49 @@ def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
         raise RuntimeError(f"验证码固定测试池准备失败：{backend} / {data}")
 
 
+def prepare_session_renewal_fixture(base_url: str, backend: str, user_id: int,
+                                    count: int, remaining_ttl_seconds: int,
+                                    timeout_ms: int) -> list[str]:
+    ok, data, _, _ = post_json(
+        base_url + "/api/benchmark/session/prepare-renewal",
+        {
+            "backend": backend,
+            "userId": user_id,
+            "device": "bench-renewal",
+            "count": count,
+            "remainingTtlSeconds": remaining_ttl_seconds,
+        },
+        timeout_ms,
+    )
+    if not ok:
+        raise RuntimeError(f"Session 续期测试池准备失败：{backend} / {data}")
+    tokens = [str(item.get("token")) for item in data.get("tokens", [])
+              if isinstance(item, dict) and item.get("token")]
+    if len(tokens) < count:
+        raise RuntimeError(f"Session 续期测试池数量不足：{backend} / 需要 {count} / 实际 {len(tokens)}")
+    return tokens
+
+
 def run_requests(base_url: str, backend: str, operation: str, total: int, concurrency: int,
                  timeout_ms: int, token_pool: list[str], collect_tokens: bool,
                  rate_key: str = "", verification_prefix: str = "",
-                 verification_code: str = "123456", verification_user_id: int = 10001) -> tuple[dict[str, Any], list[str]]:
+                 verification_code: str = "123456", verification_user_id: int = 10001,
+                 renewal_token_pool: list[str] | None = None,
+                 renewal_ratio: float = 0.20) -> tuple[dict[str, Any], list[str]]:
     latencies: list[float] = []
+    renewal_latencies: list[float] = []
     new_tokens: list[str] = []
     errors = 0
     timeouts = 0
+    renewal_requests = 0
+    renewal_success_requests = 0
+    renewal_failed_requests = 0
     started = time.perf_counter()
     safe_concurrency = max(1, min(concurrency, 5000))
 
-    def one(request_index: int) -> tuple[bool, dict[str, Any], float, bool]:
+    def one(request_index: int) -> tuple[bool, dict[str, Any], float, bool, bool]:
+        renewal_request = operation == "verify" and renewal_token_pool is not None \
+            and should_use_renewal(request_index, renewal_ratio)
         if operation == "create":
             url = base_url + "/token/create?" + urlencode({
                 "backend": backend,
@@ -191,7 +233,12 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
             })
             payload = {}
         elif operation == "verify":
-            token = random.choice(token_pool) if token_pool else ""
+            if renewal_request:
+                interval = max(1, int(round(1 / renewal_ratio)))
+                renewal_index = request_index // interval
+                token = renewal_token_pool[renewal_index] if renewal_index < len(renewal_token_pool) else ""
+            else:
+                token = random.choice(token_pool) if token_pool else ""
             url = base_url + "/token/verify?" + urlencode({"backend": backend})
             payload = {"token": token}
         elif operation == "rate_limit":
@@ -213,7 +260,8 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
             }
         else:
             raise ValueError(f"不支持的 benchmark operation：{operation}")
-        return post_json(url, payload, timeout_ms)
+        ok, data, latency, timed_out = post_json(url, payload, timeout_ms)
+        return ok, data, latency, timed_out, renewal_request
 
     # 分批提交 future，避免 500 并发 × 大请求数一次性占满内存。
     batch_size = max(safe_concurrency * 4, 64)
@@ -223,8 +271,16 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
             count = min(batch_size, total - completed)
             futures = [pool.submit(one, completed + index) for index in range(count)]
             for future in as_completed(futures):
-                ok, data, latency, timed_out = future.result()
+                ok, data, latency, timed_out, renewal_request = future.result()
                 latencies.append(latency)
+                if renewal_request:
+                    renewal_requests += 1
+                    renewal_latencies.append(latency)
+                    renewal_status = str(data.get("renewalStatus", ""))
+                    if renewal_status == "RENEWED":
+                        renewal_success_requests += 1
+                    elif renewal_status == "RENEWAL_FAILED":
+                        renewal_failed_requests += 1
                 if ok:
                     if collect_tokens and data.get("token"):
                         new_tokens.append(str(data["token"]))
@@ -250,6 +306,11 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
         "errors": errors,
         "error_rate": number(errors / max(total, 1)),
         "timeout_count": timeouts,
+        "renewal_requests": renewal_requests,
+        "renewal_success_requests": renewal_success_requests,
+        "renewal_failed_requests": renewal_failed_requests,
+        "renewal_rate": number(renewal_requests / max(total, 1)),
+        "renewal_p99_ms": number(percentile(renewal_latencies, 0.99)),
     }
     return result, new_tokens
 
@@ -288,7 +349,11 @@ def summarize(run_id: str, rows: list[dict[str, Any]], repetitions: int) -> list
     output: list[dict[str, Any]] = []
     for (backend, operation, concurrency), values in sorted(groups.items()):
         def med(key: str) -> float:
-            return number(statistics.median(float(item[key]) for item in values))
+            return number(statistics.median(float(item.get(key, 0) or 0) for item in values))
+
+        def ratio(item: dict[str, Any], numerator: str) -> float:
+            requests = float(item.get("renewal_requests", 0) or 0)
+            return float(item.get(numerator, 0) or 0) / max(requests, 1.0)
 
         output.append({
             "run_id": run_id,
@@ -304,6 +369,15 @@ def summarize(run_id: str, rows: list[dict[str, Any]], repetitions: int) -> list
             "p95_ms_median": med("p95_ms"),
             "p99_ms_median": med("p99_ms"),
             "error_rate_max": number(max(float(item["error_rate"]) for item in values)),
+            "renewal_requests_median": med("renewal_requests"),
+            "renewal_success_requests_median": med("renewal_success_requests"),
+            "renewal_failed_requests_median": med("renewal_failed_requests"),
+            "renewal_rate_median": med("renewal_rate"),
+            "renewal_success_rate_median": number(statistics.median(
+                ratio(item, "renewal_success_requests") for item in values)),
+            "renewal_p99_ms_median": med("renewal_p99_ms"),
+            "renewal_failure_rate_max": number(max(
+                ratio(item, "renewal_failed_requests") for item in values)),
             "formal_sample_count": len(values),
             "success": all(float(item["error_rate"]) == 0 for item in values),
         })
@@ -329,12 +403,20 @@ def run(config: dict[str, Any]) -> None:
     verification_user_id = int(config.get("verificationFixtureUserId", 10001))
     verification_code = str(config.get("verificationFixtureCode", "123456"))
     verification_ttl_seconds = int(config.get("verificationFixtureTtlSeconds", 300))
+    renewal_ratio = max(0.0, min(1.0, float(config.get("renewalRequestRatio", 0.20))))
+    renewal_remaining_ttl_seconds = int(config.get("renewalRemainingTtlSeconds", 600))
+    session_idle_ttl_seconds = int(config.get("sessionIdleTtlSeconds", 7200))
+    session_max_lifetime_seconds = int(config.get("sessionMaxLifetimeSeconds", 86400))
+    renewal_threshold_ratio = float(config.get("renewalThresholdRatio", 0.20))
     started_at = now_iso()
     rows: list[dict[str, Any]] = []
     verify_warmup_enabled = "verify" in operations and warmup_tokens > 0 and verify_warmup_requests > 0
     warmup_steps = len(backends) * (1 if warmup_tokens > 0 else 0)
     warmup_steps += len(backends) if verify_warmup_enabled else 0
-    total_steps = max(1, warmup_steps + len(backends) * len(operations) * len(concurrency_levels) * repetitions)
+    formal_steps = len(backends) * len(operations) * len(concurrency_levels) * repetitions
+    renewal_setup_steps = len(backends) * len(concurrency_levels) * repetitions \
+        if "verify" in operations and renewal_ratio > 0 else 0
+    total_steps = max(1, warmup_steps + renewal_setup_steps + formal_steps)
     completed_steps = 0
 
     update_status(status_path, run_id, "running", "", 0, "runner 已启动", totalSteps=total_steps)
@@ -372,10 +454,21 @@ def run(config: dict[str, Any]) -> None:
                     execution_backends = backends
                 for backend in execution_backends:
                     token_pool = token_pools[backend]
+                    renewal_token_pool: list[str] | None = None
                     update_status(status_path, run_id, "running", backend,
                                   int(completed_steps * 100 / total_steps),
                                   f"{backend} / {operation} / 并发 {concurrency} / 第 {repeat_index} 次",
                                   totalSteps=total_steps)
+                    if operation == "verify" and renewal_ratio > 0:
+                        renewal_count = math.ceil(requests_per_level * renewal_ratio)
+                        update_status(status_path, run_id, "running", backend,
+                                      int(completed_steps * 100 / total_steps),
+                                      f"{backend} / 准备临近过期 Session / {renewal_count} 个",
+                                      totalSteps=total_steps)
+                        renewal_token_pool = prepare_session_renewal_fixture(
+                            base_url, backend, verification_user_id, renewal_count,
+                            renewal_remaining_ttl_seconds, timeout_ms)
+                        completed_steps += 1
                     verification_prefix = ""
                     if operation == "code_verify":
                         verification_prefix = f"b{run_id[-8:]}_{backend[0]}_{concurrency}_"
@@ -390,7 +483,9 @@ def run(config: dict[str, Any]) -> None:
                         rate_key=rate_key,
                         verification_prefix=verification_prefix,
                         verification_code=verification_code,
-                        verification_user_id=verification_user_id)
+                        verification_user_id=verification_user_id,
+                        renewal_token_pool=renewal_token_pool,
+                        renewal_ratio=renewal_ratio)
                     if created:
                         token_pool.extend(created)
                     rows.append(raw_row(run_id, started_at, backend, operation, concurrency,
@@ -416,6 +511,11 @@ def run(config: dict[str, Any]) -> None:
         "warmupTokens": warmup_tokens,
         "verifyWarmupRequests": verify_warmup_requests,
         "backendOrder": backend_order,
+        "sessionIdleTtlSeconds": session_idle_ttl_seconds,
+        "sessionMaxLifetimeSeconds": session_max_lifetime_seconds,
+        "renewalThresholdRatio": renewal_threshold_ratio,
+        "renewalRequestRatio": renewal_ratio,
+        "renewalRemainingTtlSeconds": renewal_remaining_ttl_seconds,
         "verificationFixtureUserId": verification_user_id,
         "verificationFixtureCode": verification_code,
         "verificationFixtureTtlSeconds": verification_ttl_seconds,
