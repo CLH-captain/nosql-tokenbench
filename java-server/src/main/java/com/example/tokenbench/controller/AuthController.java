@@ -99,7 +99,11 @@ public class AuthController {
         String token = stringValue(input.get("token"), "");
         tokenService.revokeToken(token, backend);
         audits.record(requestId, null, backend.wireValue(), "SESSION_REVOKE", "SUCCESS", Map.of());
-        return Map.of("requestId", requestId, "backend", backend.wireValue(), "ok", true);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("requestId", requestId);
+        response.put("backend", backend.wireValue());
+        response.put("ok", true);
+        return response;
     }
 
     @PostMapping("/verification/send")
@@ -112,9 +116,15 @@ public class AuthController {
         VerificationCodeService.IssuedCode issued = verificationCodes.issue(userId, scene, backend);
         audits.record(requestId, userId, backend.wireValue(), "VERIFY_CODE_SEND", "SUCCESS",
                 Map.of("scene", issued.scene(), "expiresAt", issued.expiresAt()));
-        return Map.of("requestId", requestId, "backend", issued.backend(), "userId", userId,
-                "scene", issued.scene(), "demoCode", issued.demoCode(), "expiresAt", issued.expiresAt(),
-                "ttlSeconds", issued.ttlSeconds());
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("requestId", requestId);
+        response.put("backend", issued.backend());
+        response.put("userId", userId);
+        response.put("scene", issued.scene());
+        response.put("demoCode", issued.demoCode());
+        response.put("expiresAt", issued.expiresAt());
+        response.put("ttlSeconds", issued.ttlSeconds());
+        return response;
     }
 
     @PostMapping("/verification/verify")
@@ -128,8 +138,12 @@ public class AuthController {
         VerificationCodeService.VerificationResult result = verificationCodes.verify(userId, scene, code, backend);
         audits.record(requestId, userId, backend.wireValue(), "VERIFY_CODE_VERIFY",
                 result.valid() ? "SUCCESS" : "REJECTED", Map.of("scene", scene));
-        return Map.of("requestId", requestId, "backend", result.backend(), "valid", result.valid(),
-                "consumed", result.consumed());
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("requestId", requestId);
+        response.put("backend", result.backend());
+        response.put("valid", result.valid());
+        response.put("consumed", result.consumed());
+        return response;
     }
 
     @PostMapping("/rate-limit/check")
@@ -144,8 +158,14 @@ public class AuthController {
         RateLimitService.Decision result = rateLimits.check(subjectKey, route, limit, windowSeconds, backend);
         audits.record(requestId, null, backend.wireValue(), "RATE_LIMIT_CHECK",
                 result.allowed() ? "ALLOWED" : "BLOCKED", Map.of("route", route, "count", result.count()));
-        return Map.of("requestId", requestId, "backend", result.backend(), "allowed", result.allowed(),
-                "count", result.count(), "remaining", result.remaining(), "resetAt", result.resetAt());
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("requestId", requestId);
+        response.put("backend", result.backend());
+        response.put("allowed", result.allowed());
+        response.put("count", result.count());
+        response.put("remaining", result.remaining());
+        response.put("resetAt", result.resetAt());
+        return response;
     }
 
     private BackendType backend(Object value) {

@@ -96,8 +96,22 @@ const scenarioBars = computed(() => operations.value.map(operation => ({
 
 const scenarioMax = computed(() => Math.max(...scenarioBars.value.flatMap(item => [item.redis, item.mysql]), 1))
 
-const hasRenewalMetrics = computed(() => props.rows.some(row =>
-  Number(row.renewal_requests_median ?? row.renewal_requests ?? 0) > 0))
+const isRenewalOperation = computed(() => selectedOperation.value === 'verify')
+
+const hasRenewalMetrics = computed(() => {
+  if (!isRenewalOperation.value) return false
+  return ['redis', 'mysql'].some(backend => {
+    const row = rowFor(selectedOperation.value, backend, selectedLevel.value)
+    return Number(row?.renewal_requests_median ?? row?.renewal_requests ?? 0) > 0
+  })
+})
+
+const renewalEmptyMessage = computed(() => {
+  if (!isRenewalOperation.value) {
+    return `${operationLabel(selectedOperation.value)}阶段不执行会话续期；该阶段的吞吐、P99 尾延迟和后端倍率已在上方图表中展示`
+  }
+  return '当前 Token 验证结果在该并发档位未记录会话续期样本；请检查续期比例或选择包含续期请求的并发档位'
+})
 
 function renewalRow(backend) {
   return rowFor(selectedOperation.value, backend, selectedLevel.value)
@@ -134,6 +148,28 @@ function renewalFailureRate(backend) {
 function renewalP99(backend) {
   const row = renewalRow(backend)
   return Number(row?.renewal_p99_ms_median ?? row?.renewal_p99_ms ?? 0)
+}
+
+function stageRow(backend) {
+  return rowFor(selectedOperation.value, backend, selectedLevel.value)
+}
+
+function stageQps(backend) {
+  const row = stageRow(backend)
+  return Number(row?.qps_median ?? row?.qps ?? 0)
+}
+
+function stageP99(backend) {
+  const row = stageRow(backend)
+  return Number(row?.p99_ms_median ?? row?.p99_ms ?? 0)
+}
+
+function stageSuccessRate(backend) {
+  const row = stageRow(backend)
+  const direct = row?.success_rate_median ?? row?.success_rate
+  if (direct !== undefined && direct !== '') return Math.max(0, Math.min(100, Number(direct) * 100))
+  const errorRate = Math.max(0, Math.min(1, Number(row?.error_rate_max ?? row?.error_rate ?? 0)))
+  return (1 - errorRate) * 100
 }
 
 const renewalP99Max = computed(() => Math.max(
@@ -245,8 +281,8 @@ function operationLabel(operation) {
 
       <article class="tb-panel tb-insight-card tb-renewal-card">
         <div class="tb-panel-head">
-          <div><h3>会话续期表现</h3><div class="tb-panel-sub">并发 {{ selectedLevel }} · 临近空闲 TTL 的 Token · formal / median</div></div>
-          <span class="tb-source-chip">SESSION RENEWAL</span>
+          <div><h3>{{ isRenewalOperation ? '会话续期表现' : `${operationLabel(selectedOperation)}阶段表现` }}</h3><div class="tb-panel-sub">{{ isRenewalOperation ? `并发 ${selectedLevel} · 临近空闲 TTL 的 Token · formal / median` : `并发 ${selectedLevel} · 核心吞吐、尾延迟与成功率 · formal / median` }}</div></div>
+          <span class="tb-source-chip">{{ isRenewalOperation ? 'SESSION RENEWAL' : 'STAGE METRICS' }}</span>
         </div>
         <div v-if="hasRenewalMetrics" class="tb-renewal-grid">
           <section v-for="backend in ['redis', 'mysql']" :key="backend" class="tb-renewal-backend">
@@ -266,7 +302,16 @@ function operationLabel(operation) {
             <div class="tb-renewal-foot">续期失败率 {{ renewalFailureRate(backend).toFixed(2) }}%</div>
           </section>
         </div>
-        <div v-else class="tb-insight-empty">当前结果尚未包含滑动会话续期字段；完成本轮升级后的正式 verify 实验后，这里会显示触发率、成功率与续期 P99</div>
+        <div v-else-if="!isRenewalOperation" class="tb-renewal-grid">
+          <section v-for="backend in ['redis', 'mysql']" :key="backend" class="tb-renewal-backend">
+            <div class="tb-renewal-title"><span :class="backend">{{ backend === 'redis' ? 'Redis' : 'MySQL' }}</span><strong>阶段正式汇总</strong></div>
+            <div class="tb-renewal-metric"><span>吞吐 QPS</span><strong>{{ format(stageQps(backend), 2) }}</strong></div>
+            <div class="tb-renewal-metric"><span>P99 尾延迟</span><strong>{{ format(stageP99(backend), 2) }} ms</strong></div>
+            <div class="tb-renewal-metric"><span>成功率</span><strong>{{ stageSuccessRate(backend).toFixed(2) }}%</strong></div>
+            <div class="tb-renewal-foot">指标来源：{{ operationLabel(selectedOperation) }} · 并发 {{ selectedLevel }}</div>
+          </section>
+        </div>
+        <div v-else class="tb-insight-empty">{{ renewalEmptyMessage }}</div>
         <div v-if="hasRenewalMetrics" class="tb-chart-axis-note"><span>百分比指标：续期请求 / 全部正式 verify 请求</span><span>延迟单位：ms</span><span>横向长度：相对本卡最大续期 P99</span></div>
       </article>
     </div>

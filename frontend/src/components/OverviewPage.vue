@@ -7,11 +7,10 @@ const props = defineProps({
   data: { type: Object, required: true },
   metrics: { type: Object, required: true },
   clock: { type: String, required: true },
-  health: { type: Object, default: null },
   resultRows: { type: Array, default: () => [] }
 })
 
-const { data, metrics, clock, health, resultRows } = toRefs(props)
+const { data, metrics, clock, resultRows } = toRefs(props)
 const selectedRunDate = ref('')
 const currentRunPage = ref(1)
 const pageInput = ref(1)
@@ -46,17 +45,6 @@ watch(totalRunPages, total => {
 
 defineEmits(['navigate'])
 
-function p99DeltaLabel(metrics) {
-  const delta = Number(metrics.p99Delta || 0)
-  if (Math.abs(delta) < 0.1) return '与 MySQL 接近'
-  return delta > 0 ? `↓ ${delta.toFixed(1)}% vs MySQL` : `↑ ${Math.abs(delta).toFixed(1)}% vs MySQL`
-}
-
-function successRate(metrics) {
-  if (!metrics.hasData) return '—'
-  const error = Number.parseFloat(String(metrics.errorRate || '0').replace('%', ''))
-  return `${Math.max(0, 100 - (Number.isFinite(error) ? error : 0)).toFixed(2)}%`
-}
 </script>
 
 <template>
@@ -88,30 +76,6 @@ function successRate(metrics) {
       <div class="tb-signal-reading"><span>LOCAL</span><strong>{{ clock }}</strong></div>
     </div>
 
-    <div class="tb-stat-grid">
-      <article class="tb-stat tb-stat-redis">
-        <div class="tb-stat-label">{{ metrics.stageLabel || '认证阶段' }} · c{{ metrics.focusConcurrency }}</div>
-        <div class="tb-stat-value">{{ metrics.hasData ? metrics.redisQps.toLocaleString() : '—' }}</div>
-        <div class="tb-comparison"><span><i></i>Redis</span><span><i></i>MySQL {{ metrics.hasData ? metrics.mysqlQps.toLocaleString() : '—' }}</span></div>
-      </article>
-      <article class="tb-stat tb-stat-mysql">
-        <div class="tb-stat-label">{{ metrics.p99Winner }} P99 延迟</div>
-        <div class="tb-stat-value">{{ metrics.hasData ? metrics.p99.toFixed(1) : '—' }} <small v-if="metrics.hasData">ms</small></div>
-        <div class="tb-stat-foot" :class="metrics.hasData ? (metrics.p99Delta >= 0 ? 'tb-positive' : 'tb-negative') : ''">{{ metrics.hasData ? p99DeltaLabel(metrics) : '等待结果' }}</div>
-      </article>
-      <article class="tb-stat tb-stat-success">
-        <div class="tb-stat-label">成功率</div>
-        <div class="tb-stat-value">{{ successRate(metrics) }}</div>
-        <div class="tb-stat-foot" :class="successRate(metrics) === '100.00%' ? 'tb-positive' : (metrics.hasData ? 'tb-negative' : '')">{{ successRate(metrics) === '100.00%' ? '所有样本均成功' : (metrics.hasData ? '存在失败请求' : '等待结果') }}</div>
-        <div v-if="metrics.renewalVisible" class="tb-stat-foot tb-renewal-summary">续期触发 {{ metrics.renewalRate.toFixed(1) }}% · 成功 {{ metrics.renewalSuccessRate.toFixed(1) }}%</div>
-      </article>
-      <article class="tb-stat tb-stat-env">
-        <div class="tb-stat-label">实验环境</div>
-        <div class="tb-stat-value tb-stat-value-small">MySQL 8 · Redis 7</div>
-        <div class="tb-stat-foot">Local workstation · {{ health?.status || 'simulation' }}</div>
-      </article>
-    </div>
-
     <section class="tb-panel tb-runs-panel tb-runs-full">
       <div class="tb-panel-head tb-run-panel-head">
         <div>
@@ -139,7 +103,7 @@ function successRate(metrics) {
             <span><b>正式请求</b>{{ run.requests || '—' }}</span>
             <span><b>重复</b>{{ run.repetitions || '—' }}</span>
           </div>
-          <span class="tb-status-done" :class="{ 'tb-status-failed': run.statusKey === 'failed' || run.statusKey === 'cancelled' }">{{ run.status }}</span>
+          <span class="tb-status-done" :class="{ 'tb-status-failed': ['failed', 'cancelled', 'interrupted'].includes(run.statusKey) }">{{ run.status }}</span>
         </div>
       </div>
       <div v-else class="tb-empty">{{ selectedRunDate ? '当天没有已记录的对比实验' : '完成一场实验后 这里会显示本次阶段汇总' }}</div>
@@ -159,6 +123,7 @@ function successRate(metrics) {
       <div class="tb-panel-head">
         <div>
           <h2>认证阶段吞吐趋势</h2>
+          <div class="tb-panel-sub">默认聚焦登录限流 · 优先展示最近一次正式对照结果</div>
         </div>
         <div class="tb-legend"><span class="tb-legend-redis"><i></i>Redis · 内存 KV</span><span class="tb-legend-mysql"><i></i>MySQL · 关系型存储</span></div>
       </div>

@@ -74,16 +74,20 @@ public class TokenController {
             @RequestParam(required = false) String backend) {
         BackendType selected = BackendType.parse(backend, defaultBackend);
         tokenService.revokeToken(body.get("token"), selected);
-        return Map.of("ok", true, "backend", selected.wireValue());
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ok", true);
+        response.put("backend", selected.wireValue());
+        return response;
     }
 
     /** Python 压测启动时确认服务和默认后端标签。 */
     @GetMapping("/info")
     public Map<String, Object> info(@RequestParam(required = false) String backend) {
         BackendType selected = BackendType.parse(backend, defaultBackend);
-        return Map.of(
-                "backend", selected.wireValue(),
-                "defaultBackend", defaultBackend.wireValue(),
-                "status", "UP");
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("backend", selected.wireValue());
+        response.put("defaultBackend", defaultBackend.wireValue());
+        response.put("status", "UP");
+        return response;
     }
 }

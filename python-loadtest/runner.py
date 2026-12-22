@@ -45,6 +45,37 @@ SUMMARY_FIELDS = [
 
 
 _THREAD_HTTP = threading.local()
+_HTTP_CONNECTIONS: set[http.client.HTTPConnection] = set()
+_HTTP_CONNECTIONS_LOCK = threading.Lock()
+_ACTIVE_LOAD_POOL: ThreadPoolExecutor | None = None
+
+
+def _register_http_connection(connection: http.client.HTTPConnection) -> None:
+    """记录本次 run 创建的连接，run 结束后集中关闭，避免 Windows 端口回收滞后。"""
+    with _HTTP_CONNECTIONS_LOCK:
+        _HTTP_CONNECTIONS.add(connection)
+
+
+def _close_registered_http_connections() -> None:
+    """在线程池已经停止后关闭所有 worker 连接，避免下一阶段继承陈旧 socket。"""
+    with _HTTP_CONNECTIONS_LOCK:
+        connections = list(_HTTP_CONNECTIONS)
+        _HTTP_CONNECTIONS.clear()
+    for connection in connections:
+        try:
+            connection.close()
+        except OSError:
+            pass
+
+
+def _shutdown_active_load_pool() -> None:
+    """关闭整场实验共享的 worker，随后释放其 keep-alive 连接。"""
+    global _ACTIVE_LOAD_POOL
+    pool = _ACTIVE_LOAD_POOL
+    _ACTIVE_LOAD_POOL = None
+    if pool is not None:
+        pool.shutdown(wait=True, cancel_futures=True)
+    _close_registered_http_connections()
 
 
 def now_iso() -> str:
@@ -103,10 +134,12 @@ def _connection_for(url: str, timeout_ms: int) -> tuple[http.client.HTTPConnecti
             state[1].close()
         connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
         connection = connection_type(parsed.hostname, port, timeout=timeout_ms / 1000)
+        _register_http_connection(connection)
         _THREAD_HTTP.state = (key, connection)
     else:
         connection = state[1]
         connection.timeout = timeout_ms / 1000
+        _register_http_connection(connection)
     target = parsed.path or "/"
     if parsed.query:
         target += "?" + parsed.query
@@ -133,14 +166,43 @@ def post_json(url: str, payload: dict[str, Any], timeout_ms: int) -> tuple[bool,
         except (UnicodeDecodeError, ValueError):
             data = {"raw": raw.decode("utf-8", errors="replace")}
         return 200 <= response.status < 300, data, (time.perf_counter() - started) * 1000, False
-    except TimeoutError:
+    except TimeoutError as exc:
         if connection is not None:
             connection.close()
-        return False, {}, (time.perf_counter() - started) * 1000, True
-    except (OSError, ValueError, http.client.HTTPException):
+        return False, {
+            "error": "timeout",
+            "message": str(exc) or f"请求超过 {timeout_ms} ms",
+        }, (time.perf_counter() - started) * 1000, True
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         if connection is not None:
             connection.close()
-        return False, {}, (time.perf_counter() - started) * 1000, False
+        return False, {
+            "error": exc.__class__.__name__,
+            "message": str(exc) or "HTTP 请求失败",
+        }, (time.perf_counter() - started) * 1000, False
+
+
+def _is_transient_setup_error(data: dict[str, Any]) -> bool:
+    """只把准备阶段的短暂传输中断视为可重试，正式样本绝不自动重试。"""
+    error = str(data.get("error", ""))
+    message = str(data.get("message", ""))
+    transient_errors = {
+        "timeout", "ConnectionAbortedError", "ConnectionResetError",
+        "BrokenPipeError", "RemoteDisconnected",
+    }
+    return error in transient_errors or any(code in message for code in ("10053", "10054", "远程主机", "连接被中止"))
+
+
+def post_json_for_setup(url: str, payload: dict[str, Any], timeout_ms: int,
+                        attempts: int = 3) -> tuple[bool, dict[str, Any], float, bool]:
+    """准备池属于实验前置动作：允许短暂 socket 中断后重新请求，不污染正式统计。"""
+    last: tuple[bool, dict[str, Any], float, bool] = (False, {"error": "setup_failed"}, 0.0, False)
+    for attempt in range(max(1, attempts)):
+        last = post_json(url, payload, timeout_ms)
+        if last[0] or not _is_transient_setup_error(last[1]) or attempt == attempts - 1:
+            return last
+        time.sleep(0.8 * (attempt + 1))
+    return last
 
 
 def percentile(values: list[float], quantile: float) -> float:
@@ -168,7 +230,10 @@ def should_use_renewal(request_index: int, renewal_ratio: float = 0.80) -> bool:
 def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
                                  scene_prefix: str, count: int, code: str,
                                  ttl_seconds: int, timeout_ms: int) -> None:
-    ok, data, _, _ = post_json(
+    # 准备动作不计入正式统计；在高并发阶段结束后给本机连接回收留出余量，
+    # 并允许一次短暂的 WinError 10053/10054 重试。
+    setup_timeout_ms = max(timeout_ms, 60_000)
+    ok, data, _, _ = post_json_for_setup(
         base_url + "/api/benchmark/verification/prepare",
         {
             "backend": backend,
@@ -178,7 +243,7 @@ def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
             "code": code,
             "ttlSeconds": ttl_seconds,
         },
-        timeout_ms,
+        setup_timeout_ms,
     )
     if not ok:
         raise RuntimeError(f"验证码固定测试池准备失败：{backend} / {data}")
@@ -187,7 +252,8 @@ def prepare_verification_fixture(base_url: str, backend: str, user_id: int,
 def prepare_session_renewal_fixture(base_url: str, backend: str, user_id: int,
                                     count: int, remaining_ttl_seconds: int,
                                     timeout_ms: int) -> list[str]:
-    ok, data, _, _ = post_json(
+    setup_timeout_ms = max(timeout_ms, 60_000)
+    ok, data, _, _ = post_json_for_setup(
         base_url + "/api/benchmark/session/prepare-renewal",
         {
             "backend": backend,
@@ -196,7 +262,7 @@ def prepare_session_renewal_fixture(base_url: str, backend: str, user_id: int,
             "count": count,
             "remainingTtlSeconds": remaining_ttl_seconds,
         },
-        timeout_ms,
+        setup_timeout_ms,
     )
     if not ok:
         raise RuntimeError(f"Session 续期测试池准备失败：{backend} / {data}")
@@ -212,7 +278,8 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
                  rate_key: str = "", verification_prefix: str = "",
                  verification_code: str = "123456", verification_user_id: int = 10001,
                  renewal_token_pool: list[str] | None = None,
-                 renewal_ratio: float = 0.80) -> tuple[dict[str, Any], list[str]]:
+                 renewal_ratio: float = 0.80,
+                 executor: ThreadPoolExecutor | None = None) -> tuple[dict[str, Any], list[str]]:
     latencies: list[float] = []
     renewal_latencies: list[float] = []
     new_tokens: list[str] = []
@@ -264,10 +331,16 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
         ok, data, latency, timed_out = post_json(url, payload, timeout_ms)
         return ok, data, latency, timed_out, renewal_request
 
-    # 分批提交 future，避免 500 并发 × 大请求数一次性占满内存。
-    batch_size = max(safe_concurrency * 4, 64)
+    # 整场正式实验共享一个 worker 池；否则每个阶段都会重新创建大量 socket，
+    # Windows 在高并发长实验中容易把本地临时端口推入 10048。
+    shared_executor = executor or _ACTIVE_LOAD_POOL
+    owns_executor = shared_executor is None
+    pool = shared_executor or ThreadPoolExecutor(max_workers=safe_concurrency, thread_name_prefix="tb-load")
+    # 独立调用保留原来的分批策略；共享池必须按逻辑并发逐批提交，避免低并发档位
+    # 因共享池上限较大而意外发出超过配置的请求。
+    batch_size = safe_concurrency if not owns_executor else max(safe_concurrency * 4, 64)
     completed = 0
-    with ThreadPoolExecutor(max_workers=safe_concurrency, thread_name_prefix="tb-load") as pool:
+    try:
         while completed < total:
             count = min(batch_size, total - completed)
             futures = [pool.submit(one, completed + index) for index in range(count)]
@@ -290,6 +363,12 @@ def run_requests(base_url: str, backend: str, operation: str, total: int, concur
                 if timed_out:
                     timeouts += 1
             completed += count
+    finally:
+        if owns_executor:
+            # 独立调用结束时才关闭自己的线程池；整场实验的共享池留给 run/main
+            # 在所有阶段结束后统一关闭，确保连接被复用而不是反复进入 TIME_WAIT。
+            pool.shutdown(wait=True, cancel_futures=True)
+            _close_registered_http_connections()
 
     duration_ms = (time.perf_counter() - started) * 1000
     success = total - errors
@@ -394,7 +473,7 @@ def run(config: dict[str, Any]) -> None:
     base_url = str(config["baseUrl"]).rstrip("/")
     operations = [str(item) for item in config.get("operations", ["verify", "rate_limit", "code_verify"])]
     backends = [str(item) for item in config.get("backends", ["mysql", "redis"])]
-    concurrency_levels = [int(item) for item in config.get("concurrency", [10, 50, 100, 200, 400, 600, 800, 1000])]
+    concurrency_levels = [int(item) for item in config.get("concurrency", [10, 50, 100, 200, 400, 600, 800, 1000, 1500, 2000])]
     requests_per_level = int(config.get("requestsPerLevel", 2_000))
     repetitions = int(config.get("repetitions", 2))
     warmup_tokens = int(config.get("warmupTokens", 50_000))
@@ -419,6 +498,14 @@ def run(config: dict[str, Any]) -> None:
         if "verify" in operations and renewal_ratio > 0 else 0
     total_steps = max(1, warmup_steps + renewal_setup_steps + formal_steps)
     completed_steps = 0
+
+    global _ACTIVE_LOAD_POOL
+    if _ACTIVE_LOAD_POOL is not None:
+        _shutdown_active_load_pool()
+    # 同一场实验只创建一次 worker 池，最大连接数与最高并发档位一致；
+    # 后续阶段复用这些 worker/socket，避免每个阶段重复消耗 Windows 临时端口。
+    pool_workers = max(1, min(max(concurrency_levels), 2_000))
+    _ACTIVE_LOAD_POOL = ThreadPoolExecutor(max_workers=pool_workers, thread_name_prefix="tb-load")
 
     update_status(status_path, run_id, "running", "", 0, "runner 已启动", totalSteps=total_steps)
     token_pools: dict[str, list[str]] = {backend: [] for backend in backends}
@@ -542,10 +629,13 @@ def main() -> None:
     try:
         run(config)
     except Exception as exc:
+        _shutdown_active_load_pool()
         status_path = Path(config["statusPath"])
         update_status(status_path, str(config["runId"]), "failed", "", 0,
                       f"runner 失败：{exc}", error=str(exc), finishedAt=now_iso())
         raise
+    else:
+        _shutdown_active_load_pool()
 
 
 if __name__ == "__main__":

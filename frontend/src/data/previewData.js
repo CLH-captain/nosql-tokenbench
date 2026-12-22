@@ -1,10 +1,12 @@
 export const navItems = [
-  { id: 'overview', label: '总览', code: '01', icon: '⌂' },
-  { id: 'lab', label: '实验控制台', code: '02', icon: '◌' },
-  { id: 'explorer', label: '数据库 Explorer', code: '03', icon: '⌘' },
+  { id: 'overview', label: '实验总览', code: '01', icon: '⌂' },
+  { id: 'lab', label: '实验工作台', code: '02', icon: '◌' },
+  { id: 'explorer', label: '数据结构 Explorer', code: '03', icon: '⌘' },
   { id: 'console', label: 'API Console', code: '04', icon: '›_' },
   { id: 'health', label: '健康诊断', code: '05', icon: '⊙' }
 ]
+
+export const concurrencyLevels = [10, 50, 100, 200, 400, 600, 800, 1000, 1500, 2000]
 
 export const overviewPreview = {
   title: '登录认证性能实验台',
@@ -21,15 +23,29 @@ export const overviewPreview = {
     stageLabel: '登录限流',
     focusConcurrency: 600,
     ratio: 0,
+    ratioPrecise: 0,
     redisQps: 0,
     mysqlQps: 0,
+    redisP50: 0,
+    mysqlP50: 0,
+    p50: 0,
+    p50Delta: 0,
+    p50Winner: '等待结果',
     redisP99: 0,
     mysqlP99: 0,
     p99: 0,
     p99Delta: 0,
     p99Winner: '等待结果',
     qpsWinner: '等待结果',
-    errorRate: '—'
+    errorRate: '—',
+    renewalVisible: false,
+    renewalRate: 0,
+    renewalSuccessRate: 0,
+    summaryRows: 0,
+    formalRepetitions: 0,
+    currentLevelMin: 0,
+    currentLevelMax: 0,
+    currentLevelCount: 0
   },
   recentRuns: []
 }
@@ -45,7 +61,7 @@ export const pageConfigs = {
     cards: [
       { label: '实验模式', value: 'MySQL vs Redis', detail: '对照实验 · 统一数据集' },
       { label: '测试阶段', value: 'Token / 限流 / 验证码', detail: '同一场登录认证实验' },
-      { label: '并发档位', value: '10 · 50 · 100 · 200 · 400 · 600 · 800 · 1000', detail: '本机演示默认值' },
+      { label: '并发档位', value: '10 · 50 · 100 · 200 · 400 · 600 · 800 · 1000 · 1500 · 2000', detail: '本机演示默认值' },
       { label: '运行计划', value: '48 条阶段汇总', detail: '交替后端 · 验证预热排除' }
     ]
   },

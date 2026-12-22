@@ -85,7 +85,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <ol v-else class="tb-activity-list">
             <li v-for="item in rows" :key="item.id" class="tb-activity-item">
               <div class="tb-activity-time">{{ item.time }}<small>{{ item.date }}</small></div>
-              <div class="tb-activity-mark" :class="{ failed: ['FAILED', 'REJECTED'].includes(item.result) }"></div>
+              <div class="tb-activity-mark" :class="{ failed: ['FAILED', 'REJECTED', 'INTERRUPTED'].includes(item.result) }"></div>
               <div class="tb-activity-body">
                 <div class="tb-activity-title-row">
                   <strong>{{ item.action }}</strong>

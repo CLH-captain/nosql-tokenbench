@@ -2,6 +2,7 @@ package com.example.tokenbench.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -121,6 +122,7 @@ public class ExperimentService {
 
     public Map<String, Object> status(String runId) {
         validateRunId(runId);
+        reconcileStaleRun(runId);
         Path statusFile = resolve(runLogDir).resolve(runId + ".status.json");
         if (Files.isRegularFile(statusFile)) {
             try {
@@ -160,6 +162,7 @@ public class ExperimentService {
      * 配置保留在 JSON 中，前端据此准确展示阶段、并发和请求规模。
      */
     public Map<String, Object> history(int limit) {
+        reconcileStaleRuns();
         int safeLimit = Math.max(1, Math.min(limit, 100));
         List<Map<String, Object>> rows = jdbc.query(
                 "SELECT run_id, status, config_json, started_at, finished_at, created_at, error_message "
@@ -238,7 +241,12 @@ public class ExperimentService {
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            updateDatabase(run.runId(), "FAILED", "runner monitor interrupted");
+            updateDatabase(run.runId(), "INTERRUPTED", "runner monitor interrupted");
+            Map<String, Object> interrupted = readStatus(run.statusFile());
+            interrupted.put("status", "interrupted");
+            interrupted.put("message", "实验监控线程中断，已保留已写入结果");
+            interrupted.put("finishedAt", Instant.now().toString());
+            writeStatus(run.statusFile(), interrupted);
         } finally {
             current.compareAndSet(run, null);
         }
@@ -248,14 +256,64 @@ public class ExperimentService {
         String action = switch (state.toLowerCase()) {
             case "succeeded" -> "BENCHMARK_FINISH";
             case "cancelled" -> "BENCHMARK_CANCEL";
+            case "interrupted" -> "BENCHMARK_INTERRUPTED";
             default -> "BENCHMARK_FAIL";
         };
         String result = switch (state.toLowerCase()) {
             case "succeeded" -> "SUCCESS";
             case "cancelled" -> "CANCELLED";
+            case "interrupted" -> "INTERRUPTED";
             default -> "FAILED";
         };
         audits.recordSystem(action, result, Map.of("runId", runId, "exitCode", exitCode));
+    }
+
+    /**
+     * Java 服务重启后，页面可能遗留 RUNNING/QUEUED 批次，但已经没有对应的 runner 进程。
+     * 这些批次不能继续显示为运行中，统一标记为 INTERRUPTED，并保留已经写入的结果。
+     */
+    @PostConstruct
+    private void reconcileOnStartup() {
+        reconcileStaleRuns();
+    }
+
+    private void reconcileStaleRuns() {
+        try {
+            List<String> runIds = jdbc.queryForList(
+                    "SELECT run_id FROM tb_benchmark_run WHERE status IN ('RUNNING','QUEUED')",
+                    String.class);
+            runIds.forEach(this::reconcileStaleRun);
+        } catch (RuntimeException ignored) {
+            // 启动恢复只负责修正索引，不应阻断 Java API 启动。
+        }
+    }
+
+    private void reconcileStaleRun(String runId) {
+        RunningRun active = current.get();
+        if (active != null && active.runId().equals(runId)) {
+            return;
+        }
+        try {
+            Map<String, Object> currentStatus = readStatus(resolve(runLogDir).resolve(runId + ".status.json"));
+            String state = String.valueOf(currentStatus.getOrDefault("status", "")).toLowerCase();
+            if (!"running".equals(state) && !"queued".equals(state)) {
+                return;
+            }
+            markInterrupted(runId, currentStatus, "Java 服务重启或 runner 进程退出导致实验中断");
+        } catch (RuntimeException ignored) {
+            // 单个旧批次异常不影响其他历史批次加载。
+        }
+    }
+
+    private void markInterrupted(String runId, Map<String, Object> oldStatus, String message) {
+        updateDatabase(runId, "INTERRUPTED", message);
+        Map<String, Object> interrupted = new LinkedHashMap<>(oldStatus);
+        interrupted.put("runId", runId);
+        interrupted.put("status", "interrupted");
+        interrupted.put("message", message + "，已保留已写入结果");
+        interrupted.put("finishedAt", Instant.now().toString());
+        writeStatus(resolve(runLogDir).resolve(runId + ".status.json"), interrupted);
+        recordFinalActivity(runId, "interrupted", -1);
     }
 
     private Map<String, Object> normalizeConfig(Map<String, Object> input) {
@@ -263,7 +321,7 @@ public class ExperimentService {
                 List.of("verify", "rate_limit", "code_verify"));
         List<String> backends = stringList(input.get("backends"), List.of("mysql", "redis"));
         List<Integer> concurrency = integerList(input.get("concurrency"),
-                List.of(10, 50, 100, 200, 400, 600, 800, 1000));
+                List.of(10, 50, 100, 200, 400, 600, 800, 1000, 1500, 2000));
         operations = operations.stream()
                 .filter(value -> value.equals("create") || value.equals("verify")
                         || value.equals("rate_limit") || value.equals("code_verify"))
@@ -285,7 +343,8 @@ public class ExperimentService {
         config.put("sessionIdleTtlSeconds", sessionIdleTtlSeconds);
         config.put("sessionMaxLifetimeSeconds", sessionMaxLifetimeSeconds);
         config.put("renewalThresholdRatio", renewalThresholdRatio);
-        config.put("renewalRequestRatio", 0.80);
+        config.put("renewalRequestRatio",
+                boundedDouble(input.get("renewalRequestRatio"), 0.80, 0d, 1d));
         int maxRenewalRemainingSeconds = Math.max(30,
                 (int) Math.floor(sessionIdleTtlSeconds * renewalThresholdRatio));
         config.put("renewalRemainingTtlSeconds",
@@ -330,6 +389,16 @@ public class ExperimentService {
         return Math.max(min, Math.min(max, parsed));
     }
 
+    private double boundedDouble(Object value, double fallback, double min, double max) {
+        double parsed;
+        try {
+            parsed = value instanceof Number number ? number.doubleValue() : Double.parseDouble(String.valueOf(value));
+        } catch (Exception ignored) {
+            parsed = fallback;
+        }
+        return Math.max(min, Math.min(max, parsed));
+    }
+
     private Map<String, Object> status(String runId, String state, String backend, int progress,
                                        String message, Path statusFile, Path logFile) {
         Map<String, Object> response = new LinkedHashMap<>();
@@ -366,7 +435,7 @@ public class ExperimentService {
             if (error == null) {
                 jdbc.update("UPDATE tb_benchmark_run SET status = ?, "
                                 + "started_at = COALESCE(started_at, CURRENT_TIMESTAMP(3)), "
-                                + "finished_at = CASE WHEN ? IN ('SUCCEEDED','FAILED','CANCELLED') "
+                                + "finished_at = CASE WHEN ? IN ('SUCCEEDED','FAILED','CANCELLED','INTERRUPTED') "
                                 + "THEN CURRENT_TIMESTAMP(3) ELSE finished_at END WHERE run_id = ?",
                         state, state, runId);
             } else {

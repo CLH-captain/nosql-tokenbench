@@ -19,7 +19,7 @@ onMounted(refresh)
 <template>
   <section class="tb-view tb-real-page">
     <div class="tb-page-head">
-      <div><div class="tb-eyebrow">Database Explorer / Live structure</div><h1>数据结构 不藏在代码里</h1><p class="tb-lead">以只读方式展示本次实验使用的 MySQL 表与 Redis Key Redis 查询严格限制在 <code>ntb:v2:</code> 前缀下并隐藏敏感值</p></div>
+      <div><div class="tb-eyebrow">Database Explorer / Live structure</div><h1>数据结构 Explorer</h1><p class="tb-lead">以只读方式展示本次实验使用的 MySQL 表与 Redis Key Redis 查询严格限制在 <code>ntb:v2:</code> 前缀下并隐藏敏感值</p></div>
       <button class="tb-secondary-button" type="button" @click="refresh">{{ loading ? '刷新中…' : '刷新结构' }}</button>
     </div>
     <div v-if="error" class="tb-inline-error">{{ error }}</div>

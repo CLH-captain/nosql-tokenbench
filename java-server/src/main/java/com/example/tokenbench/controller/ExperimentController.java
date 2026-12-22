@@ -67,7 +67,7 @@ public class ExperimentController {
 
     @GetMapping("/{runId}/results")
     public Map<String, Object> summary(@PathVariable String runId) {
-        return filterResult(runId, results.results(false));
+        return results.resultsForRun(runId);
     }
 
     @GetMapping("/{runId}/raw")

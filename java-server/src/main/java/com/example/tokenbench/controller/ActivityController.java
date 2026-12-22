@@ -98,6 +98,7 @@ public class ActivityController {
             case "BENCHMARK_START" -> "启动对比实验" + (runId.isBlank() ? "" : " · " + runId);
             case "BENCHMARK_FINISH" -> "完成对比实验" + (runId.isBlank() ? "" : " · " + runId);
             case "BENCHMARK_FAIL" -> "对比实验执行失败" + (runId.isBlank() ? "" : " · " + runId);
+            case "BENCHMARK_INTERRUPTED" -> "对比实验被中断" + (runId.isBlank() ? "" : " · " + runId);
             case "BENCHMARK_CANCEL" -> "取消对比实验" + (runId.isBlank() ? "" : " · " + runId);
             default -> "完成一次项目操作";
         };
@@ -126,6 +127,7 @@ public class ActivityController {
             case "BENCHMARK_START" -> "启动对比实验";
             case "BENCHMARK_FINISH" -> "完成对比实验";
             case "BENCHMARK_FAIL" -> "实验失败";
+            case "BENCHMARK_INTERRUPTED" -> "实验中断";
             case "BENCHMARK_CANCEL" -> "取消实验";
             default -> action;
         };
@@ -136,6 +138,7 @@ public class ActivityController {
             case "SUCCESS", "ALLOWED" -> "已完成";
             case "REJECTED", "BLOCKED" -> "已拦截";
             case "CANCELLED" -> "已取消";
+            case "INTERRUPTED" -> "已中断";
             case "FAILED" -> "失败";
             default -> result;
         };
