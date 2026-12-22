@@ -8,6 +8,7 @@ public record SessionRecord(
         String device,
         long issuedAt,
         long expiresAt,
+        Long lastSeenAt,
         boolean revoked
 ) {
 }

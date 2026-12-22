@@ -15,6 +15,9 @@ public interface TokenStore {
     /** 按 token hash 读取会话，过期和撤销由 TokenService 统一判断。 */
     Optional<SessionRecord> findByTokenHash(String tokenHash);
 
+    /** 条件续期：存储层只负责写入并返回是否仍然更新到了有效会话。 */
+    boolean renew(SessionRecord session, long newExpiresAt, long lastSeenAt);
+
     /** 撤销会话。Redis 删除 key，MySQL 写 revoked_at。 */
     void revoke(String tokenHash);
 

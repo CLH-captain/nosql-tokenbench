@@ -11,6 +11,8 @@ storage:
   default-backend: redis
   redis-key-prefix: "ntb:v2:"
   session-ttl-seconds: 7200
+  session-max-lifetime-seconds: 86400
+  renewal-threshold-ratio: 0.20
   verification-code-ttl-seconds: 300
 
 spring:

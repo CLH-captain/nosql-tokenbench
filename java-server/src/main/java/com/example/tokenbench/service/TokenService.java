@@ -3,6 +3,7 @@ package com.example.tokenbench.service;
 import com.example.tokenbench.store.BackendType;
 import com.example.tokenbench.store.SessionRecord;
 import com.example.tokenbench.store.TokenStoreRouter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -11,6 +12,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,24 +25,43 @@ public class TokenService {
 
     private final TokenStoreRouter storeRouter;
     private final SecureRandom random = new SecureRandom();
-    private final long ttlMs;
+    private final long idleTtlMs;
+    private final long maxLifetimeMs;
+    private final long renewalThresholdMs;
+    private final Clock clock;
 
+    @Autowired
     public TokenService(
             TokenStoreRouter storeRouter,
-            @Value("${storage.session-ttl-seconds:7200}") long ttlSeconds) {
+            @Value("${storage.session-ttl-seconds:7200}") long ttlSeconds,
+            @Value("${storage.session-max-lifetime-seconds:86400}") long maxLifetimeSeconds,
+            @Value("${storage.renewal-threshold-ratio:0.20}") double renewalThresholdRatio) {
+        this(storeRouter, ttlSeconds, maxLifetimeSeconds, renewalThresholdRatio, Clock.systemUTC());
+    }
+
+    public TokenService(TokenStoreRouter storeRouter, long ttlSeconds) {
+        this(storeRouter, ttlSeconds, 86400L, 0.20, Clock.systemUTC());
+    }
+
+    TokenService(TokenStoreRouter storeRouter, long ttlSeconds, long maxLifetimeSeconds,
+                 double renewalThresholdRatio, Clock clock) {
         this.storeRouter = storeRouter;
-        this.ttlMs = ttlSeconds * 1000L;
+        this.idleTtlMs = Math.max(1L, ttlSeconds) * 1000L;
+        this.maxLifetimeMs = Math.max(1L, maxLifetimeSeconds) * 1000L;
+        double safeRatio = Math.max(0.0, Math.min(1.0, renewalThresholdRatio));
+        this.renewalThresholdMs = Math.round(this.idleTtlMs * safeRatio);
+        this.clock = clock;
     }
 
     public CreatedToken createToken(long userId, String device, BackendType backend) {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         String payload = userId + ":" + random.nextLong() + ":" + now;
         String body = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
         String signature = hmacSha256(body);
         String token = body + "." + signature;
         String sessionId = UUID.randomUUID().toString();
-        long expiresAt = now + ttlMs;
+        long expiresAt = now + idleTtlMs;
 
         SessionRecord session = new SessionRecord(
                 sessionId,
@@ -49,6 +70,7 @@ public class TokenService {
                 device == null || device.isBlank() ? "web" : device,
                 now,
                 expiresAt,
+                null,
                 false);
         storeRouter.forBackend(backend).save(session);
         return new CreatedToken(token, sessionId, userId, now, expiresAt, backend.wireValue());
@@ -61,23 +83,49 @@ public class TokenService {
         }
 
         String tokenHash = sha256(token);
-        Optional<SessionRecord> session = storeRouter.forBackend(backend).findByTokenHash(tokenHash);
+        var store = storeRouter.forBackend(backend);
+        Optional<SessionRecord> session = store.findByTokenHash(tokenHash);
         if (session.isEmpty()) {
             return VerificationResult.invalid(elapsedMs(started), backend.wireValue());
         }
 
         SessionRecord value = session.get();
-        boolean valid = !value.revoked() && value.expiresAt() > System.currentTimeMillis();
-        if (!valid) {
+        long now = clock.millis();
+        if (value.revoked() || value.expiresAt() <= now) {
             return VerificationResult.invalid(elapsedMs(started), backend.wireValue());
         }
-        return new VerificationResult(
-                true,
-                value.userId(),
-                value.sessionId(),
-                value.expiresAt(),
-                elapsedMs(started),
-                backend.wireValue());
+
+        long absoluteExpiry = value.issuedAt() + maxLifetimeMs;
+        if (absoluteExpiry <= now) {
+            return VerificationResult.valid(value, value.expiresAt(), elapsedMs(started), 0.0,
+                    false, RenewalStatus.MAX_LIFETIME_REACHED, backend.wireValue());
+        }
+
+        long remainingMs = value.expiresAt() - now;
+        if (remainingMs > renewalThresholdMs) {
+            return VerificationResult.valid(value, value.expiresAt(), elapsedMs(started), 0.0,
+                    false, RenewalStatus.NOT_NEEDED, backend.wireValue());
+        }
+
+        long newExpiresAt = Math.min(now + idleTtlMs, absoluteExpiry);
+        if (newExpiresAt <= value.expiresAt()) {
+            return VerificationResult.valid(value, value.expiresAt(), elapsedMs(started), 0.0,
+                    false, RenewalStatus.MAX_LIFETIME_REACHED, backend.wireValue());
+        }
+
+        long renewalStarted = System.nanoTime();
+        try {
+            boolean renewed = store.renew(value, newExpiresAt, now);
+            double renewalMs = elapsedMs(renewalStarted);
+            return VerificationResult.valid(value, renewed ? newExpiresAt : value.expiresAt(),
+                    elapsedMs(started), renewalMs, renewed,
+                    renewed ? RenewalStatus.RENEWED : RenewalStatus.RENEWAL_FAILED,
+                    backend.wireValue());
+        } catch (RuntimeException ignored) {
+            return VerificationResult.valid(value, value.expiresAt(), elapsedMs(started),
+                    elapsedMs(renewalStarted), false, RenewalStatus.RENEWAL_FAILED,
+                    backend.wireValue());
+        }
     }
 
     public void revokeToken(String token, BackendType backend) {
@@ -145,10 +193,29 @@ public class TokenService {
             String sessionId,
             long expiresAt,
             double verificationMs,
+            double renewalMs,
+            boolean renewed,
+            RenewalStatus renewalStatus,
             String backend
     ) {
         private static VerificationResult invalid(double verificationMs, String backend) {
-            return new VerificationResult(false, 0L, null, 0L, verificationMs, backend);
+            return new VerificationResult(false, 0L, null, 0L, verificationMs, 0.0,
+                    false, RenewalStatus.NOT_NEEDED, backend);
         }
+
+        private static VerificationResult valid(SessionRecord session, long expiresAt,
+                                                double verificationMs, double renewalMs,
+                                                boolean renewed, RenewalStatus renewalStatus,
+                                                String backend) {
+            return new VerificationResult(true, session.userId(), session.sessionId(), expiresAt,
+                    verificationMs, renewalMs, renewed, renewalStatus, backend);
+        }
+    }
+
+    public enum RenewalStatus {
+        NOT_NEEDED,
+        RENEWED,
+        MAX_LIFETIME_REACHED,
+        RENEWAL_FAILED
     }
 }
