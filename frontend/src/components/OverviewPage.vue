@@ -1,13 +1,47 @@
 <script setup>
+import { computed, ref, toRefs, watch } from 'vue'
 import ThroughputChart from './ThroughputChart.vue'
 import ComparisonCharts from './ComparisonCharts.vue'
 
-defineProps({
+const props = defineProps({
   data: { type: Object, required: true },
   metrics: { type: Object, required: true },
   clock: { type: String, required: true },
   health: { type: Object, default: null },
   resultRows: { type: Array, default: () => [] }
+})
+
+const { data, metrics, clock, health, resultRows } = toRefs(props)
+const selectedRunDate = ref('')
+const currentRunPage = ref(1)
+const pageInput = ref(1)
+const pageSize = 3
+
+const experimentRuns = computed(() => Array.isArray(data.value.recentRuns) ? data.value.recentRuns : [])
+const filteredRuns = computed(() => selectedRunDate.value
+  ? experimentRuns.value.filter(run => run.dateKey === selectedRunDate.value)
+  : experimentRuns.value)
+const totalRunPages = computed(() => Math.max(1, Math.ceil(filteredRuns.value.length / pageSize)))
+const pagedRuns = computed(() => {
+  const start = (currentRunPage.value - 1) * pageSize
+  return filteredRuns.value.slice(start, start + pageSize)
+})
+
+function setRunPage(value) {
+  const parsed = Number.parseInt(value, 10)
+  const next = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), totalRunPages.value) : 1
+  currentRunPage.value = next
+  pageInput.value = next
+}
+
+function clearRunDate() {
+  selectedRunDate.value = ''
+  setRunPage(1)
+}
+
+watch(selectedRunDate, () => setRunPage(1))
+watch(totalRunPages, total => {
+  if (currentRunPage.value > total) setRunPage(total)
 })
 
 defineEmits(['navigate'])
@@ -17,35 +51,24 @@ function p99DeltaLabel(metrics) {
   if (Math.abs(delta) < 0.1) return '与 MySQL 接近'
   return delta > 0 ? `↓ ${delta.toFixed(1)}% vs MySQL` : `↑ ${Math.abs(delta).toFixed(1)}% vs MySQL`
 }
+
+function successRate(metrics) {
+  if (!metrics.hasData) return '—'
+  const error = Number.parseFloat(String(metrics.errorRate || '0').replace('%', ''))
+  return `${Math.max(0, 100 - (Number.isFinite(error) ? error : 0)).toFixed(2)}%`
+}
 </script>
 
 <template>
   <section class="tb-view tb-overview-view">
-    <div class="tb-page-head">
-      <div>
-        <div class="tb-eyebrow">Overview / Local experiment</div>
-        <h1>{{ data.title }}</h1>
-        <p class="tb-lead">{{ data.lead }}</p>
-      </div>
-      <div class="tb-page-actions">
-        <button class="tb-secondary-button" type="button" @click="$emit('navigate', 'health')">检查环境</button>
-        <button class="tb-primary-button" type="button" @click="$emit('navigate', 'lab')">新建实验 →</button>
-      </div>
-    </div>
-
     <section class="tb-hero">
       <div class="tb-hero-copy">
-        <div class="tb-eyebrow">Latest comparison · {{ data.live ? 'live snapshot' : 'ready state' }}</div>
-        <div class="tb-hero-focus">
-          <span>当前聚焦阶段</span>
-          <strong>{{ metrics.stageLabel || '登录认证阶段' }} <small>· c{{ metrics.focusConcurrency }}</small></strong>
-        </div>
-        <p class="tb-hero-thesis">以统一认证入口观测内存型 KV 存储与关系型持久化存储在关键阶段的吞吐和尾延迟表现</p>
-        <div class="tb-hero-meta">
-          <div>实验批次<strong>{{ data.batchId }}</strong></div>
-          <div>正式样本<strong>{{ data.sampleText }}</strong></div>
-          <div>统计口径<strong>formal · median</strong></div>
-          <div>状态<strong class="tb-success-text">{{ data.statusText }}</strong></div>
+        <div class="tb-eyebrow">Overview / Local experiment</div>
+        <h1 class="tb-hero-title">{{ data.title }}</h1>
+        <p class="tb-hero-lead">{{ data.lead }}</p>
+        <div class="tb-hero-actions">
+          <button class="tb-secondary-button" type="button" @click="$emit('navigate', 'health')">检查环境</button>
+          <button class="tb-primary-button" type="button" @click="$emit('navigate', 'lab')">新建实验 →</button>
         </div>
       </div>
 
@@ -77,9 +100,9 @@ function p99DeltaLabel(metrics) {
         <div class="tb-stat-foot" :class="metrics.hasData ? (metrics.p99Delta >= 0 ? 'tb-positive' : 'tb-negative') : ''">{{ metrics.hasData ? p99DeltaLabel(metrics) : '等待结果' }}</div>
       </article>
       <article class="tb-stat tb-stat-success">
-        <div class="tb-stat-label">错误率</div>
-        <div class="tb-stat-value">{{ metrics.errorRate }}</div>
-        <div class="tb-stat-foot" :class="metrics.errorRate === '0.00%' ? 'tb-positive' : (metrics.hasData ? 'tb-negative' : '')">{{ metrics.errorRate === '0.00%' ? '所有样本均成功' : (metrics.hasData ? '存在失败请求' : '等待结果') }}</div>
+        <div class="tb-stat-label">成功率</div>
+        <div class="tb-stat-value">{{ successRate(metrics) }}</div>
+        <div class="tb-stat-foot" :class="successRate(metrics) === '100.00%' ? 'tb-positive' : (metrics.hasData ? 'tb-negative' : '')">{{ successRate(metrics) === '100.00%' ? '所有样本均成功' : (metrics.hasData ? '存在失败请求' : '等待结果') }}</div>
       </article>
       <article class="tb-stat tb-stat-env">
         <div class="tb-stat-label">实验环境</div>
@@ -89,37 +112,52 @@ function p99DeltaLabel(metrics) {
     </div>
 
     <section class="tb-panel tb-runs-panel tb-runs-full">
-        <div class="tb-panel-head">
-          <div>
-            <h2>最近实验</h2>
-            <div class="tb-panel-sub">按批次记录配置、样本规模和结果状态</div>
-          </div>
+      <div class="tb-panel-head tb-run-panel-head">
+        <div>
+          <h2>最近实验</h2>
+          <div class="tb-panel-sub">按日期查看真实批次、执行时间和结果状态</div>
+        </div>
+        <div class="tb-run-tools">
+          <label class="tb-run-date-filter">实验日期<input v-model="selectedRunDate" type="date" aria-label="选择实验日期" /></label>
+          <button v-if="selectedRunDate" class="tb-quiet-button" type="button" @click="clearRunDate">全部日期</button>
           <button class="tb-quiet-button" type="button" @click="$emit('navigate', 'lab')">查看全部</button>
         </div>
-        <div v-if="data.recentRuns?.length" class="tb-run-list">
-          <div v-for="run in data.recentRuns" :key="run.id" class="tb-run">
-            <div class="tb-run-id"><span>RUN ID</span><strong>{{ run.id }}</strong></div>
-            <div class="tb-run-main">
-              <div class="tb-run-name">{{ run.name }}</div>
-              <div class="tb-run-meta">{{ run.meta }}</div>
-            </div>
-            <div class="tb-run-facts">
-              <span><b>阶段</b>{{ run.stages || 'verify · rate_limit · code_verify' }}</span>
-              <span><b>并发</b>{{ run.concurrency || '10 · 50 · 100 · 200 · 400 · 600' }}</span>
-              <span><b>正式请求</b>{{ run.requests || '144,000' }}</span>
-              <span><b>重复</b>{{ run.repetitions || '2 次 · median' }}</span>
-            </div>
-            <span class="tb-status-done">{{ run.status }}</span>
+      </div>
+      <div v-if="pagedRuns.length" class="tb-run-list">
+        <div v-for="run in pagedRuns" :key="run.id" class="tb-run">
+          <div class="tb-run-id"><span>RUN ID</span><strong>{{ run.id }}</strong></div>
+          <div class="tb-run-main">
+            <div class="tb-run-name">{{ run.name }}</div>
+            <div class="tb-run-meta">{{ run.meta }}</div>
           </div>
+          <div class="tb-run-facts">
+            <span><b>日期</b>{{ run.dateKey || '—' }}</span>
+            <span><b>时间</b>{{ run.timeRange || '—' }}</span>
+            <span><b>阶段</b>{{ run.stages || 'Token 验证 · 登录限流 · 验证码校验' }}</span>
+            <span><b>并发</b>{{ run.concurrency || '—' }}</span>
+            <span><b>正式请求</b>{{ run.requests || '—' }}</span>
+            <span><b>重复</b>{{ run.repetitions || '—' }}</span>
+          </div>
+          <span class="tb-status-done" :class="{ 'tb-status-failed': run.statusKey === 'failed' || run.statusKey === 'cancelled' }">{{ run.status }}</span>
         </div>
-        <div v-else class="tb-empty">完成一场实验后 这里会显示本次阶段汇总</div>
+      </div>
+      <div v-else class="tb-empty">{{ selectedRunDate ? '当天没有已记录的对比实验' : '完成一场实验后 这里会显示本次阶段汇总' }}</div>
+      <div v-if="filteredRuns.length" class="tb-run-pagination">
+        <span>第 {{ currentRunPage }} / {{ totalRunPages }} 页 · 共 {{ filteredRuns.length }} 场</span>
+        <div class="tb-run-page-controls">
+          <button class="tb-quiet-button" type="button" :disabled="currentRunPage === 1" @click="setRunPage(1)">首页</button>
+          <button class="tb-quiet-button" type="button" :disabled="currentRunPage === 1" @click="setRunPage(currentRunPage - 1)">上一页</button>
+          <label>页码<input v-model="pageInput" type="number" min="1" :max="totalRunPages" aria-label="输入页码" @change="setRunPage(pageInput)" @keyup.enter="setRunPage(pageInput)" /></label>
+          <button class="tb-quiet-button" type="button" :disabled="currentRunPage === totalRunPages" @click="setRunPage(currentRunPage + 1)">下一页</button>
+          <button class="tb-quiet-button" type="button" :disabled="currentRunPage === totalRunPages" @click="setRunPage(totalRunPages)">末页</button>
+        </div>
+      </div>
     </section>
 
     <section class="tb-panel tb-chart-panel tb-throughput-panel">
       <div class="tb-panel-head">
         <div>
           <h2>认证阶段吞吐趋势</h2>
-          <div class="tb-panel-sub">默认聚焦登录限流 · 吞吐量单位为 QPS · 横轴为并发 worker 数</div>
         </div>
         <div class="tb-legend"><span class="tb-legend-redis"><i></i>Redis · 内存 KV</span><span class="tb-legend-mysql"><i></i>MySQL · 关系型存储</span></div>
       </div>

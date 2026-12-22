@@ -742,6 +742,66 @@
 - 未改变 `nosql_token_bench` 数据库名称、`tb_` 表前缀、`ntb:v2:` Redis Key 前缀、三阶段正式实验定义和 `formal / median` 统计规则。
 - 未删除用户已有实验文件、MySQL 业务数据或 Redis 正式 Key；本轮只删除了由本次回归临时创建的备份目录。
 
+### CHG-UI-031：总览批次历史、成功率语义与实验状态信息收口
+
+- 日期：2026-12-22
+- 来源：用户现场继续检查总览和实验控制台后提出 8 类调整：主标题应直接进入 Hero 大板块、删除实验批次元信息、错误率改为成功率、吞吐图删除默认说明、侧栏删除版本小字、成功实验不再显示无意义的 runner 路径占位、顶部状态去掉重复的 `LIVE RESULT`、最近实验增加日期筛选和分页。
+- 本轮目标：不改变三阶段登录认证压测逻辑，只修正信息层级、结果解释和真实批次查询方式。
+
+#### 1. 总览 Hero 重排
+
+- 修改文件：`frontend/src/components/OverviewPage.vue`、`frontend/src/style.css`。
+- 移除 Overview 原独立页头和 Hero 内部的“当前聚焦阶段 / 实验批次 / 正式样本 / 统计口径 / 状态”元信息行，避免同一页重复出现两套标题和一行用户不需要的内部字段。
+- 将 `登录认证性能实验台` 与正式说明 `以统一认证入口比较 Redis 与 MySQL 在 Token 验证、登录限流和验证码校验阶段的吞吐与尾延迟` 直接放入 Hero 左侧；检查环境和新建实验按钮随主标题保留在同一信息层级。
+- 为 Hero 增加 `translateY(-4px)`、阴影和边框过渡，鼠标悬浮时形成轻量浮层，不增加大面积黑色背景或影响内容阅读。
+- 桌面端主标题保持单行，`980px` 以下恢复自然换行，避免放大字体后出现单字挤兑或横向溢出。
+
+#### 2. 指标和状态语义修正
+
+- 将总览统计卡片“错误率”改为“成功率”，成功率按正式结果的最大错误率计算 `100 - errorRate`，无正式数据时显示 `—`。
+- 成功实验的状态区域不再显示 `runner 尚未写出日志路径` 和 `runner 尚未写出状态路径` 这类与成功状态不符的占位文案。
+- 成功状态改为三个可复核产物卡片：`bench_raw.csv` 原始测量、`bench_summary.csv` 正式汇总和 `bench_manifest.json` 机器与口径清单，并显示 raw 行数和 summary 条数。
+- 非成功状态只显示批次状态说明和批次标识，保留定位失败所需的信息但不伪造文件路径。
+- 删除吞吐趋势标题下“默认聚焦登录限流 · 吞吐量单位为 QPS · 横轴为并发 worker 数”的重复小字，图表本身继续保留轴刻度、单位和统计口径。
+
+#### 3. 实验历史改为真实数据库索引
+
+- 修改文件：`java-server/src/main/java/com/example/tokenbench/controller/ExperimentController.java`、`java-server/src/main/java/com/example/tokenbench/service/ExperimentService.java`、`frontend/src/App.vue`。
+- 新增只读接口 `GET /api/experiments?limit=100`，直接查询 `tb_benchmark_run`，返回 `run_id`、状态、开始时间、结束时间和脱敏后的实验配置；不返回工作目录、日志文件路径等本机内部路径。
+- 前端不再把最新结果硬编码成唯一一条“最近实验”，而是根据真实批次配置生成阶段、并发档位、正式请求数、重复次数、汇总条数和执行时间。
+- 修正一次现场发现的覆盖问题：最新批次实际配置为 1 次重复时，不能被实时结果兼容对象中的旧默认值覆盖；现在最近实验始终以 `tb_benchmark_run.config_json` 为准。当前最新批次实际显示为 1 次重复、72,000 次正式请求、36 条汇总。
+- 后端历史接口不可用时，前端才回退到已有操作日志中的启动/完成/失败/取消事件，保证页面仍能展示批次，不伪造详细配置。
+
+#### 4. 最近实验日期筛选和分页
+
+- 最近实验改为全宽区域，增加日期选择器；未选择日期时展示全部历史批次，选择日期后只显示该日的实验。
+- 固定每页最多 3 条，当前批次不足 3 条时按实际数量适配；增加首页、上一页、下一页、末页和页码输入框，页码输入支持回车和失焦提交，并自动限制在合法页码范围内。
+- 每条记录补充日期、开始/结束时间、阶段、并发、正式请求数、重复次数和状态，保留 `RUN ID` 便于和结果文件、数据库记录对应。
+- Edge 现场验证：2026-12-22 筛选后显示 6 场实验、每页 3 条、共 2 页；点击下一页显示剩余 3 条；直接输入第 1 页和恢复“全部日期”均生效，全部历史共 7 场、3 页。
+
+#### 5. 顶部和侧栏去重
+
+- 修改文件：`frontend/src/components/AppShell.vue`。
+- 删除侧栏底部 `Vue shell · v2.1 · LIVE DATA` 小字，避免把实现信息当作用户状态展示。
+- 删除顶部独立黑色 `LIVE RESULT / UI PREVIEW` 胶囊，保留 `LOCAL / LIVE RESULT`、绿色 `FEED ACTIVE` 和操作日志按钮，消除截图中的重复状态。
+- `FEED ACTIVE` 的绿色点表示数据流处于可用状态，不代表错误；错误状态继续使用明确的失败状态标签表达。
+
+#### 6. 验证记录
+
+- `npm.cmd run build`：通过，Vite 21 个模块转换成功。
+- `python -m py_compile python-loadtest/runner.py`：通过。
+- Java 使用 `D:\apache-maven\bin\mvn.cmd -q -Dmaven.repo.local=D:\maven-repository-tokenbench -DskipTests package`：通过；仅因为旧服务锁定 jar 重启了项目 Java 进程，Redis 和前端未停止。
+- Java 使用同一 Maven 缓存执行 `mvn test`：通过，`TokenServiceTest` 2/2、`BackendTypeTest` 2/2，共 4/4。
+- `GET /api/health/ready`：HTTP 200，状态 `UP`。
+- `GET /api/bench/results`：`source=summary`、36 条正式汇总。
+- `GET /api/experiments?limit=100`：返回 7 个真实批次；最新批次 `run_20261222_144444_32acbd` 状态 `SUCCEEDED`，配置重复次数 `1`。
+- Edge 页面回归：确认主标题只出现一次、错误率文案消失、成功率出现、旧 runner 占位文案消失、顶部无独立重复胶囊、日期筛选和分页可操作；实验控制台正常加载且无前端错误提示。
+
+#### 7. 未修改范围
+
+- 未改变 Redis Key 前缀、MySQL 数据库和表结构、三阶段业务接口、验证码固定测试池、warmup/formal 统计规则或已有正式结果文件。
+- 未将 MySQL/Redis 的性能结果人为改写为预期结论；图表仍显示当前本机真实测量，Redis 优势由限流和验证码阶段体现，Token 完整验证阶段允许保留接近或反超的真实结果。
+
 ## 下一步门禁
 
 视觉方案、Vue 壳层、v2.1 后端基础、真实联调、缩小规模正式压测、项目操作日志和多维结果展示已完成。后续如果要扩大请求量，必须沿用本日志记录的路由契约、数据审计和结果文件规则；不得把旧 `bench_result.csv` 或失效 pipeline 批次当作 v2.1 正式统计。

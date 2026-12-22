@@ -153,7 +153,12 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div class="tb-panel-head"><div><h2>当前实验状态</h2><div class="tb-panel-sub">{{ status.runId || runId }}</div></div><span class="tb-status-chip" :class="String(status.status).toLowerCase()">{{ status.status }}</span></div>
       <div class="tb-progress-track"><span :style="{ width: `${status.progress || 0}%` }"></span></div>
       <div class="tb-progress-meta"><span>{{ status.message || '等待状态更新' }}</span><strong>{{ status.progress || 0 }}%</strong></div>
-      <div class="tb-path-grid"><span>log</span><code>{{ status.logPath || 'runner 尚未写出日志路径' }}</code><span>status</span><code>{{ status.statusPath || 'runner 尚未写出状态路径' }}</code></div>
+      <div v-if="String(status.status).toLowerCase() === 'succeeded'" class="tb-result-artifacts">
+        <div><span>原始测量</span><strong>bench_raw.csv</strong><small>{{ status.rawRows || '—' }} 行记录</small></div>
+        <div><span>正式汇总</span><strong>bench_summary.csv</strong><small>{{ status.summaryRows || '—' }} 条汇总</small></div>
+        <div><span>复核清单</span><strong>bench_manifest.json</strong><small>机器与口径已记录</small></div>
+      </div>
+      <div v-else class="tb-result-status"><span>批次状态</span><code>{{ status.message || '等待 runner 状态更新' }}</code><span>批次标识</span><code>{{ status.runId || runId }}</code></div>
     </section>
 
     <ComparisonCharts

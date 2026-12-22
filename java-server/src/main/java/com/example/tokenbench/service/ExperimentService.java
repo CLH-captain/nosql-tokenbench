@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -142,6 +144,66 @@ public class ExperimentService {
     public boolean isRunning() {
         RunningRun run = current.get();
         return run != null && run.process().isAlive();
+    }
+
+    /**
+     * 读取实验批次索引，不暴露工作目录和状态文件路径。
+     * 配置保留在 JSON 中，前端据此准确展示阶段、并发和请求规模。
+     */
+    public Map<String, Object> history(int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        List<Map<String, Object>> rows = jdbc.query(
+                "SELECT run_id, status, config_json, started_at, finished_at, created_at, error_message "
+                        + "FROM tb_benchmark_run "
+                        + "ORDER BY COALESCE(finished_at, started_at, created_at) DESC LIMIT ?",
+                this::benchmarkRun,
+                safeLimit);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("count", rows.size());
+        response.put("rows", rows);
+        return response;
+    }
+
+    private Map<String, Object> benchmarkRun(ResultSet rs, int rowNum) throws SQLException {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("runId", rs.getString("run_id"));
+        row.put("status", rs.getString("status"));
+        row.put("config", publicConfig(parseConfig(rs.getString("config_json"))));
+        row.put("startedAt", formatTimestamp(rs.getTimestamp("started_at")));
+        row.put("finishedAt", formatTimestamp(rs.getTimestamp("finished_at")));
+        row.put("createdAt", formatTimestamp(rs.getTimestamp("created_at")));
+        row.put("errorMessage", rs.getString("error_message"));
+        return row;
+    }
+
+    private Map<String, Object> parseConfig(String value) {
+        if (value == null || value.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(value, new TypeReference<>() {
+            });
+        } catch (Exception ignored) {
+            return Map.of();
+        }
+    }
+
+    private Map<String, Object> publicConfig(Map<String, Object> source) {
+        List<String> fields = List.of(
+                "backends", "operations", "concurrency", "requestsPerLevel", "repetitions",
+                "warmupTokens", "excludeWarmup", "timeoutMs", "verificationFixtureUserId",
+                "verificationFixtureTtlSeconds");
+        Map<String, Object> safe = new LinkedHashMap<>();
+        for (String field : fields) {
+            if (source.containsKey(field)) {
+                safe.put(field, source.get(field));
+            }
+        }
+        return safe;
+    }
+
+    private String formatTimestamp(java.sql.Timestamp value) {
+        return value == null ? null : value.toLocalDateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
     }
 
     private void monitor(RunningRun run) {

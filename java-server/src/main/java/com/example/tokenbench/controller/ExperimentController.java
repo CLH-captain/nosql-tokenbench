@@ -33,6 +33,12 @@ public class ExperimentController {
         this.audits = audits;
     }
 
+    /** 返回实验批次索引，供总览按日期分页展示真实执行记录。 */
+    @GetMapping
+    public Map<String, Object> history(@RequestParam(defaultValue = "100") int limit) {
+        return experiments.history(limit);
+    }
+
     @PostMapping
     public ResponseEntity<Map<String, Object>> start(@RequestBody(required = false) Map<String, Object> body) {
         try {

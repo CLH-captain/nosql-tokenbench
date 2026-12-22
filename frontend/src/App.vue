@@ -28,6 +28,113 @@ function stageLabel(operation) {
   }[operation] || operation
 }
 
+function backendLabel(backend) {
+  return String(backend).toLowerCase() === 'redis' ? 'Redis' : 'MySQL'
+}
+
+function listValue(value, fallback) {
+  return Array.isArray(value) && value.length ? value : fallback
+}
+
+function clockPart(value) {
+  return value && value.length >= 16 ? value.slice(11, 16) : ''
+}
+
+function toExperimentRun(row) {
+  const config = row?.config || {}
+  const operations = listValue(config.operations, ['verify', 'rate_limit', 'code_verify'])
+  const backends = listValue(config.backends, ['mysql', 'redis'])
+  const concurrency = listValue(config.concurrency, [10, 50, 100, 200, 400, 600]).map(Number).filter(Number.isFinite)
+  const repetitions = Number(config.repetitions) || 2
+  const requestsPerLevel = Number(config.requestsPerLevel) || 2000
+  const summaryRows = backends.length * operations.length * concurrency.length
+  const totalRequests = summaryRows * repetitions * requestsPerLevel
+  const startedAt = row?.startedAt || row?.createdAt || ''
+  const finishedAt = row?.finishedAt || ''
+  const dateKey = (finishedAt || startedAt).slice(0, 10)
+  const startTime = clockPart(startedAt)
+  const finishTime = clockPart(finishedAt)
+  const timeRange = startTime && finishTime && startTime !== finishTime
+    ? `${startTime}–${finishTime}`
+    : finishTime || startTime || '时间待写入'
+  const statusKey = String(row?.status || '').toUpperCase()
+  const status = {
+    SUCCEEDED: '完成',
+    SUCCESS: '完成',
+    RUNNING: '运行中',
+    QUEUED: '排队中',
+    FAILED: '失败',
+    CANCELLED: '已取消'
+  }[statusKey] || '状态未知'
+  const backendNames = backends.map(backendLabel).sort((left, right) => left === 'Redis' ? -1 : right === 'Redis' ? 1 : left.localeCompare(right))
+  return {
+    id: row?.runId || 'unknown',
+    name: `登录认证阶段 · ${backendNames.join(' vs ')}`,
+    meta: `${dateKey || '日期待写入'} · ${timeRange} · ${summaryRows} 条汇总`,
+    stages: operations.map(stageLabel).join(' · '),
+    concurrency: concurrency.join(' · '),
+    requests: `${totalRequests.toLocaleString()} 次`,
+    repetitions: `${repetitions} 次 · median`,
+    status,
+    statusKey: statusKey.toLowerCase(),
+    dateKey,
+    timeRange,
+    startedAt,
+    finishedAt
+  }
+}
+
+function buildActivityHistory(activity) {
+  const rows = Array.isArray(activity?.rows) ? activity.rows : []
+  const groups = new Map()
+  const benchmarkActions = new Set(['启动对比实验', '完成对比实验', '实验失败', '取消实验'])
+  for (const row of rows) {
+    const action = String(row.action || '')
+    if (!benchmarkActions.has(action)) continue
+    const match = String(row.summary || '').match(/(run_\d{8}_\d{6}_[a-z0-9]+)/i)
+    const runId = match?.[1] || ''
+    if (!runId) continue
+    const group = groups.get(runId) || { id: runId, startedAt: '', finishedAt: '', status: '运行中', statusKey: 'running' }
+    const timestamp = String(row.createdAt || '')
+    if (action === '启动对比实验') {
+      group.startedAt = timestamp
+    } else {
+      group.finishedAt = timestamp
+      group.status = action === '完成对比实验' ? '完成' : action === '取消实验' ? '已取消' : '失败'
+      group.statusKey = action === '完成对比实验' ? 'succeeded' : action === '取消实验' ? 'cancelled' : 'failed'
+    }
+    groups.set(runId, group)
+  }
+  return [...groups.values()]
+    .sort((a, b) => String(b.finishedAt || b.startedAt).localeCompare(String(a.finishedAt || a.startedAt)))
+    .map(run => {
+      const dateKey = (run.finishedAt || run.startedAt).slice(0, 10)
+      const startTime = clockPart(run.startedAt)
+      const finishTime = clockPart(run.finishedAt)
+      const timeRange = startTime && finishTime && startTime !== finishTime
+        ? `${startTime}–${finishTime}`
+        : finishTime || startTime || '时间待写入'
+      return {
+        ...run,
+        name: '登录认证阶段 · Redis vs MySQL',
+        meta: `${dateKey || '日期待写入'} · ${timeRange} · 操作日志索引`,
+        stages: 'Token 验证 · 登录限流 · 验证码校验',
+        concurrency: '配置见实验批次',
+        requests: '结果文件已归档',
+        repetitions: '正式汇总见结果文件',
+        dateKey,
+        timeRange
+      }
+    })
+}
+
+function applyExperimentHistory(historyResult, activityResult) {
+  const history = Array.isArray(historyResult?.rows) ? historyResult.rows.map(toExperimentRun) : []
+  const fallback = history.length ? history : buildActivityHistory(activityResult)
+  if (!fallback.length) return
+  liveData.value = { ...liveData.value, recentRuns: fallback }
+}
+
 let clockTimer
 let metricTimer
 
@@ -97,9 +204,15 @@ function applyLiveResults(result) {
 
 async function refreshLive() {
   try {
-    const [result, health] = await Promise.all([apiGet('/bench/results'), apiGet('/health/summary')])
+    const [result, health, history, activity] = await Promise.all([
+      apiGet('/bench/results'),
+      apiGet('/health/summary'),
+      apiGet('/experiments?limit=100').catch(() => null),
+      apiGet('/activity?limit=100').catch(() => null)
+    ])
     healthState.value = health
     applyLiveResults(result)
+    applyExperimentHistory(history, activity)
   } catch {
     // Java 尚未启动时保留视觉预览，不让页面变成空白错误页
   }
