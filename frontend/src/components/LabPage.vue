@@ -12,6 +12,8 @@ const requestsPerLevel = ref(2000)
 const repetitions = ref(2)
 const warmupTokens = ref(50000)
 const verifyWarmupRequests = ref(5000)
+const renewalRequestRatio = ref(0.20)
+const renewalRemainingTtlSeconds = ref(600)
 const excludeWarmup = ref(true)
 const timeoutMs = ref(10000)
 const running = ref(false)
@@ -45,6 +47,8 @@ async function startExperiment() {
       repetitions: Number(repetitions.value),
       warmupTokens: Number(warmupTokens.value),
       verifyWarmupRequests: Number(verifyWarmupRequests.value),
+      renewalRequestRatio: Number(renewalRequestRatio.value),
+      renewalRemainingTtlSeconds: Number(renewalRemainingTtlSeconds.value),
       excludeWarmup: excludeWarmup.value,
       timeoutMs: Number(timeoutMs.value)
     })
@@ -126,6 +130,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           <label>正式重复次数<input v-model.number="repetitions" type="number" min="1" max="20" /></label>
           <label>预热 Token<input v-model.number="warmupTokens" type="number" min="0" max="100000" /></label>
           <label>验证预热请求<input v-model.number="verifyWarmupRequests" type="number" min="0" max="100000" /></label>
+          <label>续期池剩余 TTL 秒<input v-model.number="renewalRemainingTtlSeconds" type="number" min="30" max="1440" /></label>
           <label>请求超时 ms<input v-model.number="timeoutMs" type="number" min="100" max="120000" /></label>
         </div>
         <label class="tb-check-line"><input v-model="excludeWarmup" type="checkbox" /> Token 创建与验证预热记录保留但排除出正式汇总 验证码每轮恢复固定测试池</label>
@@ -148,6 +153,11 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div class="tb-plan-row"><span>正式重复</span><strong>{{ repetitions }} 次 · median</strong></div>
         <div class="tb-plan-row"><span>Token 池</span><strong>{{ Number(warmupTokens).toLocaleString() }} 个</strong></div>
         <div class="tb-plan-row"><span>验证预热</span><strong>{{ Number(verifyWarmupRequests).toLocaleString() }} 次</strong></div>
+        <div class="tb-plan-row"><span>空闲 TTL</span><strong>7,200 秒</strong></div>
+        <div class="tb-plan-row"><span>绝对生命周期</span><strong>24 小时</strong></div>
+        <div class="tb-plan-row"><span>续期阈值</span><strong>20% · ≤ 1,440 秒</strong></div>
+        <div class="tb-plan-row"><span>续期请求</span><strong>20% · 每 5 个取 1 个</strong></div>
+        <div class="tb-plan-row"><span>续期池 TTL</span><strong>{{ Number(renewalRemainingTtlSeconds).toLocaleString() }} 秒</strong></div>
         <div class="tb-plan-row"><span>后端调度</span><strong>按重复交替执行</strong></div>
         <div class="tb-plan-row"><span>统计预热</span><strong>{{ excludeWarmup ? '全部排除汇总' : '计入汇总' }}</strong></div>
         <div class="tb-plan-row"><span>统计口径</span><strong>formal / median</strong></div>

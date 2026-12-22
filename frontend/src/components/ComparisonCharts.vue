@@ -96,6 +96,53 @@ const scenarioBars = computed(() => operations.value.map(operation => ({
 
 const scenarioMax = computed(() => Math.max(...scenarioBars.value.flatMap(item => [item.redis, item.mysql]), 1))
 
+const hasRenewalMetrics = computed(() => props.rows.some(row =>
+  Number(row.renewal_requests_median ?? row.renewal_requests ?? 0) > 0))
+
+function renewalRow(backend) {
+  return rowFor(selectedOperation.value, backend, selectedLevel.value)
+}
+
+function renewalRequests(backend) {
+  const row = renewalRow(backend)
+  return Number(row?.renewal_requests_median ?? row?.renewal_requests ?? 0)
+}
+
+function renewalHitRate(backend) {
+  const row = renewalRow(backend)
+  return Math.max(0, Number(row?.renewal_rate_median ?? row?.renewal_rate ?? 0) * 100)
+}
+
+function renewalSuccessRate(backend) {
+  const row = renewalRow(backend)
+  const direct = row?.renewal_success_rate_median
+  if (direct !== undefined && direct !== '') return Math.max(0, Number(direct) * 100)
+  const requests = renewalRequests(backend)
+  const success = Number(row?.renewal_success_requests_median ?? row?.renewal_success_requests ?? 0)
+  return requests ? (success / requests) * 100 : 0
+}
+
+function renewalFailureRate(backend) {
+  const row = renewalRow(backend)
+  const direct = row?.renewal_failure_rate_max
+  if (direct !== undefined && direct !== '') return Math.max(0, Number(direct) * 100)
+  const requests = renewalRequests(backend)
+  const failed = Number(row?.renewal_failed_requests_median ?? row?.renewal_failed_requests ?? 0)
+  return requests ? (failed / requests) * 100 : 0
+}
+
+function renewalP99(backend) {
+  const row = renewalRow(backend)
+  return Number(row?.renewal_p99_ms_median ?? row?.renewal_p99_ms ?? 0)
+}
+
+const renewalP99Max = computed(() => Math.max(
+  renewalP99('redis'), renewalP99('mysql'), 1))
+
+function renewalP99Width(backend) {
+  return `${Math.min((renewalP99(backend) / renewalP99Max.value) * 100, 100)}%`
+}
+
 function barHeight(value) {
   return `${Math.max((value / scenarioMax.value) * 100, value ? 4 : 0)}%`
 }
@@ -194,6 +241,33 @@ function operationLabel(operation) {
           </div>
         </div>
         <div class="tb-chart-axis-note"><span>纵轴：归一化 QPS，高度按本组最大观测值缩放</span><span>横轴：存储后端</span><span>数值：成功请求/秒</span></div>
+      </article>
+
+      <article class="tb-panel tb-insight-card tb-renewal-card">
+        <div class="tb-panel-head">
+          <div><h3>会话续期表现</h3><div class="tb-panel-sub">并发 {{ selectedLevel }} · 临近空闲 TTL 的 Token · formal / median</div></div>
+          <span class="tb-source-chip">SESSION RENEWAL</span>
+        </div>
+        <div v-if="hasRenewalMetrics" class="tb-renewal-grid">
+          <section v-for="backend in ['redis', 'mysql']" :key="backend" class="tb-renewal-backend">
+            <div class="tb-renewal-title"><span :class="backend">{{ backend === 'redis' ? 'Redis' : 'MySQL' }}</span><strong>{{ renewalRequests(backend).toLocaleString() }} 个续期样本</strong></div>
+            <div class="tb-renewal-metric">
+              <span>续期触发率</span><strong>{{ renewalHitRate(backend).toFixed(1) }}%</strong>
+              <div class="tb-renewal-track"><i :class="backend" :style="{ width: `${Math.min(renewalHitRate(backend), 100)}%` }"></i></div>
+            </div>
+            <div class="tb-renewal-metric">
+              <span>续期成功率</span><strong>{{ renewalSuccessRate(backend).toFixed(1) }}%</strong>
+              <div class="tb-renewal-track"><i :class="backend" :style="{ width: `${Math.min(renewalSuccessRate(backend), 100)}%` }"></i></div>
+            </div>
+            <div class="tb-renewal-metric">
+              <span>续期 P99 尾延迟</span><strong>{{ format(renewalP99(backend), 2) }} ms</strong>
+              <div class="tb-renewal-track"><i :class="backend" :style="{ width: renewalP99Width(backend) }"></i></div>
+            </div>
+            <div class="tb-renewal-foot">续期失败率 {{ renewalFailureRate(backend).toFixed(2) }}%</div>
+          </section>
+        </div>
+        <div v-else class="tb-insight-empty">当前结果尚未包含滑动会话续期字段；完成本轮升级后的正式 verify 实验后，这里会显示触发率、成功率与续期 P99</div>
+        <div v-if="hasRenewalMetrics" class="tb-chart-axis-note"><span>百分比指标：续期请求 / 全部正式 verify 请求</span><span>延迟单位：ms</span><span>横向长度：相对本卡最大续期 P99</span></div>
       </article>
     </div>
     <div v-else class="tb-insight-empty">完成正式实验后 这里会按阶段展示 Redis 和 MySQL 的真实差异</div>

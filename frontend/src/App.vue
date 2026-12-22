@@ -159,6 +159,12 @@ function applyLiveResults(result) {
   const mysqlP99 = Number(mysqlRow?.p99_ms_median ?? mysqlRow?.p99_ms ?? metrics.value.mysqlP99 ?? metrics.value.p99)
   const redisErrors = Number(redisRow?.error_rate_max ?? redisRow?.error_rate ?? 0)
   const mysqlErrors = Number(mysqlRow?.error_rate_max ?? mysqlRow?.error_rate ?? 0)
+  const redisRenewalRequests = Number(redisRow?.renewal_requests_median ?? redisRow?.renewal_requests ?? 0)
+  const mysqlRenewalRequests = Number(mysqlRow?.renewal_requests_median ?? mysqlRow?.renewal_requests ?? 0)
+  const redisRenewalRate = Number(redisRow?.renewal_rate_median ?? redisRow?.renewal_rate ?? 0)
+  const mysqlRenewalRate = Number(mysqlRow?.renewal_rate_median ?? mysqlRow?.renewal_rate ?? 0)
+  const redisRenewalSuccess = Number(redisRow?.renewal_success_rate_median ?? 0)
+  const mysqlRenewalSuccess = Number(mysqlRow?.renewal_success_rate_median ?? 0)
   const concurrencyText = [...new Set(rows.map(row => Number(row.concurrency)).filter(Number.isFinite))]
     .sort((left, right) => left - right)
     .join(' · ')
@@ -179,7 +185,10 @@ function applyLiveResults(result) {
     ratio: mysqlQps ? Number((redisQps / mysqlQps).toFixed(1)) : metrics.value.ratio,
     errorRate: `${(Math.max(redisErrors, mysqlErrors) * 100).toFixed(2)}%`,
     p99Winner: redisP99 <= mysqlP99 ? 'Redis' : 'MySQL',
-    qpsWinner: redisAhead ? 'Redis' : 'MySQL'
+    qpsWinner: redisAhead ? 'Redis' : 'MySQL',
+    renewalVisible: redisRenewalRequests > 0 || mysqlRenewalRequests > 0,
+    renewalRate: Math.max(redisRenewalRate, mysqlRenewalRate) * 100,
+    renewalSuccessRate: Math.max(redisRenewalSuccess, mysqlRenewalSuccess) * 100
   }
   liveData.value = {
     ...overviewPreview,

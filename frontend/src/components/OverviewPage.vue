@@ -103,6 +103,7 @@ function successRate(metrics) {
         <div class="tb-stat-label">成功率</div>
         <div class="tb-stat-value">{{ successRate(metrics) }}</div>
         <div class="tb-stat-foot" :class="successRate(metrics) === '100.00%' ? 'tb-positive' : (metrics.hasData ? 'tb-negative' : '')">{{ successRate(metrics) === '100.00%' ? '所有样本均成功' : (metrics.hasData ? '存在失败请求' : '等待结果') }}</div>
+        <div v-if="metrics.renewalVisible" class="tb-stat-foot tb-renewal-summary">续期触发 {{ metrics.renewalRate.toFixed(1) }}% · 成功 {{ metrics.renewalSuccessRate.toFixed(1) }}%</div>
       </article>
       <article class="tb-stat tb-stat-env">
         <div class="tb-stat-label">实验环境</div>
